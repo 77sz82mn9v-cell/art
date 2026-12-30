@@ -46,8 +46,12 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #cam { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .12s; }
 #cam.blink { opacity: 0; transition: none; }
 .switch #cam { opacity: 0; }
-#overlay { position: absolute; inset: 0; display: grid; place-items: center; }
-#overlay img { max-width: 92vw; max-height: 70vh; display: block; will-change: transform; -webkit-user-drag: none; }
+#overlay { position: absolute; inset: 0; display: grid; grid-template: 100% / 100%; place-items: center; }
+#overlay img { max-width: 92%; max-height: 84%; display: block; will-change: transform; -webkit-user-drag: none; }
+/* Raster: helle Linie mit dunklem Rand, auf Papier und Tisch gleich gut zu sehen */
+#grid { position: absolute; inset: 0; width: 100%; height: 100%; stroke-linecap: butt; }
+#grid :first-child { stroke: rgba(0, 0, 0, .38); stroke-width: 2; }
+#grid :last-child { stroke: rgba(255, 255, 255, .85); stroke-width: .8; }
 
 .glass { background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); }
 
@@ -64,6 +68,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
   font-size: 19px; font-variant-numeric: tabular-nums;
 }
 .rec #time { background: var(--rec); }
+.paused #time { background: var(--accent); color: #000; }
 #quality {
   margin-left: auto; height: 32px; padding: 0 3px; border-radius: 16px; pointer-events: auto;
   display: flex; align-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
@@ -75,7 +80,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #toast {
   position: absolute; top: calc(var(--st) + 66px); left: 50%; transform: translateX(-50%);
   width: max-content; max-width: calc(100vw - 40px); padding: 8px 16px; border-radius: 18px;
-  text-align: center; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity .25s;
+  text-align: center; text-wrap: balance; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity .25s;
 }
 #toast.on { opacity: 1; }
 
@@ -96,36 +101,52 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #alpha::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
 
 #ctrl { width: 100%; background: rgba(0, 0, 0, .5); padding: 8px calc(var(--sr) + 24px) max(6px, calc(var(--sb) - 12px)) calc(var(--sl) + 24px); }
-#row { max-width: 420px; margin: 0 auto; height: 78px; display: flex; justify-content: space-between; align-items: center; }
-#pick, #flip { width: 52px; height: 52px; display: grid; place-items: center; }
+#row { position: relative; max-width: 420px; margin: 0 auto; height: 78px; display: flex; justify-content: space-between; align-items: center; }
+#pick, #flip, #pause { width: 52px; height: 52px; display: grid; place-items: center; }
 #pick { border-radius: 12px; background-size: cover; background-position: center; }
 #pick.has { box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
 #pick.has svg { display: none; }
-#flip { border-radius: 50%; }
+#flip, #pause { border-radius: 50%; }
 #flip svg { width: 27px; height: 27px; }
+#pause svg { stroke-width: 3; }
+#pause circle { fill: var(--rec); stroke: none; }
+body:not(.rec) #pause, .rec #pick, body:not(.paused) #pause circle, .paused #pause path { display: none; }
+#picMenu { position: absolute; z-index: 1; left: -10px; bottom: calc(100% + 2px); border-radius: 16px; overflow: hidden; --glass: rgba(44, 44, 46, .92); }
+#picMenu button { display: block; width: 210px; height: 50px; padding: 0 18px; text-align: left; }
+#picMenu button + button { border-top: 1px solid rgba(255, 255, 255, .14); color: #ff6961; }
 #shutter { width: 74px; height: 74px; border-radius: 50%; border: 4px solid #fff; display: grid; place-items: center; }
 #shutter i { width: 60px; height: 60px; border-radius: 30px; background: #fff; transition: width .25s, height .25s, border-radius .25s, background .25s; }
 #shutter:active:not(:disabled) { transform: none; }
 #shutter:active:not(:disabled) i { transform: scale(.9); }
 .video #shutter i { background: var(--rec); }
 .rec #shutter i { width: 30px; height: 30px; border-radius: 7px; }
-#modes { display: flex; justify-content: center; height: 44px; }
-#modes button { width: 84px; height: 44px; font-size: 14px; font-weight: 500; letter-spacing: .03em; }
+#modes { max-width: 420px; margin: 0 auto; height: 44px; display: flex; justify-content: space-between; }
+#modes div { display: flex; }
+#modes div button { width: 84px; height: 44px; font-size: 14px; font-weight: 500; letter-spacing: .03em; }
 #modes span { display: inline-block; padding: 4px 13px; border-radius: 15px; }
-#modes [aria-pressed=true] { color: var(--accent); font-weight: 600; }
+#modes [aria-pressed=true] { color: var(--accent); }
+#modes div [aria-pressed=true] { font-weight: 600; }
 #modes [aria-pressed=true] span { background: rgba(110, 110, 115, .4); }
-.rec #pick, .rec #flip, .rec #modes { opacity: 0; pointer-events: none; }
+#raster, #hide { width: 52px; height: 44px; display: grid; place-items: center; }
+#raster svg, #hide svg { width: 22px; height: 22px; }
+.rec #flip, .rec #modes div { opacity: 0; pointer-events: none; }
+
+/* Knöpfe ausgeblendet: nur Kamera und Vorlage, beim Filmen dazu die Zeit */
+#bottom, #sound, #quality, #time { transition: opacity .25s, visibility .25s; }
+.clean #bottom, .clean #sound, .clean #quality, .clean:not(.rec) #time { opacity: 0; visibility: hidden; }
 
 /* Querformat: Auslöser rechts, wie gewohnt */
 @media (orientation: landscape) and (max-height: 500px) {
-  #ctrl { position: absolute; right: 0; bottom: 0; width: calc(112px + var(--sr)); height: 100vh; height: 100dvh; padding: 14px calc(var(--sr) + 8px) 14px 8px; display: flex; flex-direction: column; justify-content: space-between; }
+  #ctrl { position: absolute; right: 0; bottom: 0; width: calc(112px + var(--sr)); height: 100vh; height: 100dvh; padding: 10px calc(var(--sr) + 8px) 10px 8px; display: flex; flex-direction: column; justify-content: space-between; }
   #row { flex: 1; height: auto; flex-direction: column-reverse; }
-  #modes { flex-direction: column; align-items: center; height: 72px; margin-top: 8px; }
-  #modes button { height: 36px; }
+  #modes { height: auto; margin: 6px 0 0; flex-wrap: wrap; }
+  #modes div { order: -1; width: 100%; flex-direction: column; align-items: center; }
+  #modes div button { height: 34px; }
+  #raster, #hide { width: 46px; }
+  #picMenu { left: auto; right: calc(100% + 16px); bottom: 0; }
   #bottom { right: 0; }
   #tools { width: 400px; max-width: calc(100% - 150px - var(--sr) - var(--sl)); margin: 0 calc(112px + var(--sr)) calc(var(--sb) + 10px) 0; }
   #top { right: calc(var(--sr) + 126px); }
-  #overlay img { max-width: 70vw; max-height: 84vh; }
 }
 
 /* Kamera-Hinweis */
@@ -162,6 +183,7 @@ dialog::backdrop { background: #000; }
   <div id="frame">
     <video id="cam" playsinline muted autoplay></video>
     <div id="overlay"><img id="pic" alt="" hidden></div>
+    <svg id="grid" aria-hidden="true" hidden><path/><path/></svg>
   </div>
 </div>
 
@@ -195,12 +217,21 @@ dialog::backdrop { background: #000; }
   <div id="ctrl">
     <div id="row">
       <button id="pick" class="glass" aria-label="Bild wählen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5-5 3 3 4-4 5 5"/></svg></button>
+      <button id="pause" class="glass" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 6.500v11M15.500 6.500v11"/><circle cx="12" cy="12" r="8"/></svg></button>
       <button id="shutter" disabled><i></i></button>
       <button id="flip" class="glass" aria-label="Kamera wechseln"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 11a8 8 0 0 1 13.6-4.7L20 8.5M20 4v4.5h-4.5M19.8 13a8 8 0 0 1-13.6 4.7L4 15.500M4 20v-4.500h4.500"/></svg></button>
+      <div id="picMenu" class="glass" hidden>
+        <button id="picNew">Anderes Bild</button>
+        <button id="picOff">Bild entfernen</button>
+      </div>
     </div>
     <div id="modes">
-      <button id="mVideo" aria-pressed="false"><span>VIDEO</span></button>
-      <button id="mPhoto" aria-pressed="true"><span>FOTO</span></button>
+      <button id="raster" aria-label="Raster" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.500" y="3.500" width="17" height="17" rx="2.500"/><path d="M9.200 3.500v17M14.800 3.500v17M3.500 9.200h17M3.500 14.800h17"/></svg></button>
+      <div>
+        <button id="mVideo" aria-pressed="false"><span>VIDEO</span></button>
+        <button id="mPhoto" aria-pressed="true"><span>FOTO</span></button>
+      </div>
+      <button id="hide" aria-label="Knöpfe ausblenden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V6a2 2 0 0 1 2-2h3M15 4h3a2 2 0 0 1 2 2v3M20 15v3a2 2 0 0 1-2 2h-3M9 20H6a2 2 0 0 1-2-2v-3"/></svg></button>
     </div>
   </div>
 </div>
@@ -408,7 +439,7 @@ async function startCamera(tap) {
 }
 
 // Der Sucher zeigt genau den Ausschnitt, der auch aufgenommen wird
-let mid = { x: innerWidth / 2, y: innerHeight / 2 };
+let mid = { x: innerWidth / 2, y: innerHeight / 2 }, unit = innerWidth; // Mitte und kürzere Seite des Suchers
 function layout() {
   const W = innerWidth, H = innerHeight, vw = cam.videoWidth, vh = cam.videoHeight;
   let w = W, h = H, x = 0, y = 0;
@@ -419,6 +450,16 @@ function layout() {
   }
   Object.assign($('frame').style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto', width: w + 'px', height: h + 'px' });
   mid = { x: x + w / 2, y: y + h / 2 };
+  unit = Math.min(w, h);
+  // Raster aus Quadraten mit Linien genau durch die Mitte
+  const c = unit / 4;
+  let d = '';
+  for (let i = -20; i <= 20; i++) {
+    const gx = w / 2 + i * c, gy = h / 2 + i * c;
+    if (gx > 1 && gx < w - 1) d += `M${gx} 0V${h}`;
+    if (gy > 1 && gy < h - 1) d += `M0 ${gy}H${w}`;
+  }
+  for (const line of $('grid').children) line.setAttribute('d', d);
 }
 addEventListener('resize', layout);
 cam.addEventListener('loadedmetadata', layout);
@@ -445,6 +486,7 @@ function showCameraError(e) {
   $('errTitle').textContent = title;
   $('errText').textContent = text;
   $('error').hidden = false;
+  setClean(false);
 }
 
 $('retry').onclick = () => startCamera();
@@ -452,6 +494,29 @@ $('flip').onclick = () => {
   facing = facing === 'environment' ? 'user' : 'environment';
   startCamera();
 };
+
+/* ---------- Raster (nur Anzeige) und Knöpfe ausblenden ---------- */
+function setGrid(v) {
+  $('grid').toggleAttribute('hidden', !v);
+  $('raster').setAttribute('aria-pressed', v);
+}
+$('raster').onclick = () => {
+  const on = $('grid').hasAttribute('hidden');
+  setGrid(on);
+  toast(on ? 'Raster an' : 'Raster aus');
+  try { localStorage.artRaster = on; } catch {}
+};
+try { setGrid(localStorage.artRaster === 'true'); } catch {}
+
+let clean = false;
+function setClean(v) {
+  clean = v;
+  pointers.clear();
+  document.body.classList.toggle('clean', v);
+}
+$('hide').onclick = () => { setClean(true); toast('Tippe auf den Bildschirm, dann sind die Knöpfe wieder da.'); };
+// Jede Berührung holt sie zurück, kurz verzögert, damit sie keinen davon auslöst
+document.addEventListener('pointerup', () => clean && setTimeout(setClean, 60, false));
 
 /* ---------- Galeriebild (nur Anzeige-Ebene) ---------- */
 let pos, locked = false, visible = true, picUrl = null;
@@ -480,37 +545,97 @@ function setAlpha() {
   $('alpha').style.setProperty('--v', t + '%');
 }
 
-$('pick').onclick = () => $('file').click();
+// Lage und Größe des Bildes werden in Sucherbreiten gemerkt, damit sie immer zum Kamerabild passen
+const picWidth = () => parseFloat(getComputedStyle(pic).width);
+function keepState() {
+  const { x, y, s, r } = pos;
+  try {
+    localStorage.artStand = JSON.stringify({
+      x: x / unit, y: y / unit, w: s * picWidth() / unit, r, visible, locked, alpha: $('alpha').value
+    });
+  } catch {}
+}
+// Zeigt ein Bild: im gemerkten Stand oder frisch in der Mitte
+async function showPic(blob, state) {
+  const url = URL.createObjectURL(blob), probe = new Image();
+  probe.src = url;
+  try { await probe.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+  const old = picUrl;
+  picUrl = pic.src = url;
+  if (old) URL.revokeObjectURL(old);
+  pic.style.opacity = 0; // erst zeigen, wenn die Lage stimmt
+  pic.hidden = $('tools').hidden = false;
+  $('pick').classList.add('has');
+  $('pick').style.backgroundImage = `url(${url})`;
+  await pic.decode().catch(() => {});
+  resetPos();
+  if (state) {
+    pos = { x: state.x * unit, y: state.y * unit, s: state.w * unit / picWidth() || 1, r: state.r };
+    draw();
+    $('alpha').value = state.alpha;
+  }
+  setAlpha();
+  setVisible(state ? state.visible : true);
+  setLocked(state ? state.locked : false);
+}
+
+// Das Bild überlebt das Schließen der App. Es bleibt auf dem Gerät.
+async function keepPic(file) {
+  const url = picUrl;
+  try {
+    await done((await shelf('readwrite')).delete('bild'));
+    // Als Daten: Die Datei aus der Auswahl ist nach dem Schließen nicht mehr lesbar
+    const data = await file.arrayBuffer();
+    if (url === picUrl) await done((await shelf('readwrite')).put({ data, type: file.type }, 'bild'));
+  } catch { toast('Dieses Bild kann sich die App nicht merken.'); }
+}
+async function restorePic() {
+  let state = null;
+  try { state = JSON.parse(localStorage.artStand); } catch {}
+  try {
+    const saved = await done((await shelf('readonly')).get('bild'));
+    if (saved && !picUrl) await showPic(new Blob([saved.data], { type: saved.type }), state);
+  } catch {}
+}
+function removePic() {
+  pointers.clear();
+  pic.hidden = $('tools').hidden = true;
+  pic.removeAttribute('src');
+  URL.revokeObjectURL(picUrl);
+  picUrl = null;
+  $('pick').classList.remove('has');
+  $('pick').style.backgroundImage = '';
+  try { localStorage.removeItem('artStand'); } catch {}
+  shelf('readwrite').then(s => s.delete('bild')).catch(() => {});
+}
+
+// Ohne Bild öffnet der Knopf gleich die Galerie, sonst ein kleines Menü
+$('pick').onclick = () => pic.hidden ? $('file').click() : $('picMenu').toggleAttribute('hidden');
+$('picNew').onclick = () => { $('picMenu').hidden = true; $('file').click(); };
+$('picOff').onclick = () => { $('picMenu').hidden = true; removePic(); toast('Bild entfernt'); };
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#pick, #picMenu')) $('picMenu').hidden = true; });
+
 $('file').onchange = async () => {
   const file = $('file').files[0];
   $('file').value = '';
   if (!file) return;
-  const url = URL.createObjectURL(file), probe = new Image();
-  probe.src = url;
-  try { await probe.decode(); } catch {
-    URL.revokeObjectURL(url);
-    return toast('Dieses Bild lässt sich nicht öffnen.');
-  }
-  pic.src = url;
-  if (picUrl) URL.revokeObjectURL(picUrl);
-  picUrl = url;
-  pic.hidden = $('tools').hidden = false;
-  $('pick').classList.add('has');
-  $('pick').style.backgroundImage = `url(${url})`;
-  resetPos(); setVisible(true); setLocked(false); setAlpha();
+  try { await showPic(file); } catch { return toast('Dieses Bild lässt sich nicht öffnen.'); }
   toast('Ein Finger verschiebt, zwei Finger zoomen und drehen.');
+  keepState();
+  keepPic(file);
 };
 $('alpha').oninput = setAlpha;
-$('lock').onclick = () => { setLocked(!locked); toast(locked ? 'Bild fixiert' : 'Bild lässt sich bewegen'); };
-$('reset').onclick = () => { resetPos(); toast('Position zurückgesetzt'); };
-$('show').onclick = () => { setVisible(!visible); toast(visible ? 'Bild eingeblendet' : 'Bild ausgeblendet'); };
+$('alpha').onchange = keepState;
+$('lock').onclick = () => { setLocked(!locked); keepState(); toast(locked ? 'Bild fixiert' : 'Bild lässt sich bewegen'); };
+$('reset').onclick = () => { resetPos(); keepState(); toast('Position zurückgesetzt'); };
+$('show').onclick = () => { setVisible(!visible); keepState(); toast(visible ? 'Bild eingeblendet' : 'Bild ausgeblendet'); };
 
 /* Gesten: Jede Fingerbewegung wird als kleine Änderung angewendet. */
 const pointers = new Map(), stage = $('stage');
 const center = p => ({ x: p.x - mid.x, y: p.y - mid.y });
 
 stage.addEventListener('pointerdown', e => {
-  if (pic.hidden || locked || !visible || pointers.size >= 2) return;
+  if (clean || pic.hidden || locked || !visible || pointers.size >= 2) return;
   pointers.set(e.pointerId, center(e));
   try { stage.setPointerCapture(e.pointerId); } catch {}
 });
@@ -535,7 +660,7 @@ stage.addEventListener('pointermove', e => {
   draw();
 });
 for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
-  stage.addEventListener(t, e => pointers.delete(e.pointerId));
+  stage.addEventListener(t, e => pointers.delete(e.pointerId) && keepState());
 // Safari soll nicht die ganze Seite zoomen
 for (const t of ['gesturestart', 'gesturechange', 'dblclick'])
   document.addEventListener(t, e => e.preventDefault(), { passive: false });
@@ -558,7 +683,7 @@ function takePhoto() {
 }
 
 /* ---------- Video: direkt vom Kamera-Stream ---------- */
-let soundOn = true, recTimer, recStart = 0;
+let soundOn = true, recTimer, recStart = 0, recBefore = 0;
 
 $('sound').onclick = () => {
   soundOn = !soundOn;
@@ -566,14 +691,37 @@ $('sound').onclick = () => {
   toast(soundOn ? 'Ton an' : 'Ton aus');
   $('soundOff').toggleAttribute('hidden', soundOn);
 };
-$('shutter').onclick = () => recorder ? tapStop() : mode === 'video' ? startRecording() : takePhoto();
+$('shutter').onclick = () => recorder ? afterStart(stopRecording) : mode === 'video' ? startRecording() : takePhoto();
 
-function stopRecording() {
-  if (recorder?.state === 'recording') recorder.stop();
+$('pause').onclick = () => afterStart(togglePause);
+
+const paused = () => recorder?.state === 'paused';
+// Gefilmte Zeit ohne Pausen, in Millisekunden
+const filmed = () => recBefore + (paused() ? 0 : performance.now() - recStart);
+
+// Beenden und Pause wirken frühestens nach 1 Sekunde, sonst wäre in der Datei noch kein Bild
+function afterStart(action) {
+  const rec = recorder, wait = 1000 - filmed();
+  if (wait > 0) setTimeout(() => rec === recorder && action(), wait);
+  else action();
 }
-// Antippen beendet frühestens nach 1 Sekunde, sonst wäre in der Datei noch kein Bild
-function tapStop() {
-  setTimeout(rec => rec === recorder && stopRecording(), Math.max(0, recStart + 1000 - performance.now()), recorder);
+function stopRecording() {
+  if (!recorder || recorder.state === 'inactive') return;
+  clearInterval(recTimer);
+  recorder.stop();
+}
+function togglePause() {
+  if (recorder.state === 'recording') {
+    recBefore = filmed();
+    recorder.pause();
+    toast('Pause. Roter Punkt: weiterfilmen. Rotes Quadrat: beenden.');
+  } else if (recorder.state === 'paused') {
+    recorder.resume();
+    recStart = performance.now();
+    toast('Es geht weiter');
+  }
+  document.body.classList.toggle('paused', paused());
+  $('pause').setAttribute('aria-label', paused() ? 'Weiterfilmen' : 'Pause');
 }
 
 async function startRecording() {
@@ -601,7 +749,9 @@ async function startRecording() {
     rec.onstop = async () => {
       endMic();
       clearInterval(recTimer);
-      document.body.classList.remove('rec');
+      document.body.classList.remove('rec', 'paused');
+      $('pause').setAttribute('aria-label', 'Pause');
+      setClean(false);
       $('time').textContent = '00:00:00';
       const blobs = await Promise.all(parts);
       recorder = null;
@@ -612,8 +762,9 @@ async function startRecording() {
     rec.start(2000);
     recorder = rec;
     recStart = performance.now();
+    recBefore = 0;
     const tick = () => {
-      const s = Math.floor((performance.now() - recStart) / 1000), p = n => String(n).padStart(2, '0');
+      const s = Math.floor(filmed() / 1000), p = n => String(n).padStart(2, '0');
       $('time').textContent = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(p).join(':');
     };
     tick();
@@ -629,14 +780,23 @@ async function startRecording() {
 
 /* ---------- Zwischenspeicher auf dem Gerät (IndexedDB) ---------- */
 const done = req => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
-const db = new Promise((ok, no) => {
-  const req = indexedDB.open('art-kamera', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('parts', { autoIncrement: true });
-  req.onsuccess = () => ok(req.result);
-  req.onerror = () => no(req.error);
-});
-db.catch(() => {});
-const table = async mode => (await db).transaction('parts', mode).objectStore('parts');
+const openDb = (name, store) => {
+  const open = () => new Promise((ok, no) => {
+    const req = indexedDB.open(name, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(store, { autoIncrement: true });
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => no(req.error);
+  });
+  let db = open();
+  db.catch(() => {});
+  return async mode => {
+    // iOS trennt die Verbindung im Hintergrund manchmal: dann einmal neu öffnen
+    try { return (await db).transaction(store, mode).objectStore(store); }
+    catch { return (await (db = open())).transaction(store, mode).objectStore(store); }
+  };
+};
+const table = openDb('art-kamera', 'parts'); // Aufnahmen, bis sie gesichert sind
+const shelf = openDb('art-vorlage', 'bild'); // das zuletzt gewählte Galeriebild
 
 function newRec(type) {
   const d = new Date(), p = n => String(n).padStart(2, '0');
@@ -780,6 +940,7 @@ setMode(lastMode === 'video' ? 'video' : 'photo');
 layout();
 keepAwake();
 navigator.storage?.persist?.().catch(() => {});
+cam.addEventListener('loadedmetadata', restorePic, { once: true }); // erst wenn der Sucher seine Größe hat
 startCamera().then(recover);
 if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => {});
 </script>
