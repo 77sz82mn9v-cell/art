@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Art</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Art">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#000000">
+<!-- Sperrt Datenübertragungen; nur die eigenen App-Dateien dürfen geladen werden. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src blob: mediastream:; manifest-src 'self'; worker-src 'self'; connect-src 'none'; form-action 'none'">
+<style>
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+:root {
+  --glass: rgba(40, 40, 42, .5);
+  --accent: #ffd60a;
+  --rec: #ff3b30;
+  --st: env(safe-area-inset-top, 0px);
+  --sb: env(safe-area-inset-bottom, 0px);
+  --sl: env(safe-area-inset-left, 0px);
+  --sr: env(safe-area-inset-right, 0px);
+}
+html, body {
+  position: fixed; inset: 0; overflow: hidden; background: #000; color: #fff;
+  font: 16px/1.4 -apple-system, "SF Pro Text", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; touch-action: manipulation; cursor: pointer; transition: opacity .2s, transform .15s; }
+button:disabled { opacity: .35; }
+button:active:not(:disabled) { transform: scale(.93); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; display: block; }
+
+/* Sucher: Kamera, darüber das Galeriebild (nur Anzeige) */
+#stage { position: absolute; inset: 0; touch-action: none; }
+#frame { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#cam { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .12s; }
+#cam.blink { opacity: 0; transition: none; }
+#overlay { position: absolute; inset: 0; display: grid; place-items: center; }
+#overlay img { max-width: 92vw; max-height: 70vh; display: block; will-change: transform; -webkit-user-drag: none; }
+
+.glass { background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); }
+
+/* Oben */
+#top {
+  position: absolute; top: calc(var(--st) + 10px); left: calc(var(--sl) + 14px); right: calc(var(--sr) + 14px);
+  height: 44px; display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+}
+#sound { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; }
+#sound svg { width: 21px; height: 21px; }
+#sound[aria-pressed=false] { color: var(--accent); }
+#time {
+  position: absolute; left: 50%; transform: translateX(-50%); padding: 1px 8px; border-radius: 5px;
+  font-size: 20px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px rgba(0,0,0,.5);
+}
+.rec #time { background: var(--rec); text-shadow: none; }
+#quality { margin-left: auto; padding: 5px 11px; border-radius: 15px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#quality:empty { display: none; }
+#toast {
+  position: absolute; top: calc(var(--st) + 66px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - 40px); padding: 8px 16px; border-radius: 18px;
+  text-align: center; font-size: 14px; pointer-events: none; opacity: 0; transition: opacity .25s;
+}
+#toast.on { opacity: 1; }
+
+/* Unten: Bildwerkzeuge schweben über dem Auslöserbereich */
+#bottom { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none; }
+#bottom > * { pointer-events: auto; }
+#tools {
+  width: calc(100% - 28px); max-width: 420px; height: 56px; margin-bottom: 10px; padding: 0 18px 0 6px;
+  border-radius: 28px; display: flex; align-items: center;
+}
+#tools button { width: 46px; height: 52px; display: grid; place-items: center; }
+#tools svg { width: 22px; height: 22px; }
+#lock[aria-pressed=true], #show[aria-pressed=false] { color: var(--accent); }
+#slider { flex: 1; min-width: 0; margin-left: 10px; }
+#slider label { display: flex; justify-content: space-between; font-size: 12px; line-height: 14px; font-weight: 500; padding-top: 5px; font-variant-numeric: tabular-nums; }
+#alpha { display: block; width: 100%; height: 34px; margin: 0; background: none; -webkit-appearance: none; appearance: none; touch-action: none; }
+#alpha::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--v, 50%), rgba(255,255,255,.3) var(--v, 50%)); }
+#alpha::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
+
+#ctrl { width: 100%; background: rgba(0, 0, 0, .4); padding: 8px calc(var(--sr) + 24px) max(6px, calc(var(--sb) - 12px)) calc(var(--sl) + 24px); }
+#row { max-width: 420px; margin: 0 auto; height: 78px; display: flex; justify-content: space-between; align-items: center; }
+#pick, #flip { width: 52px; height: 52px; display: grid; place-items: center; }
+#pick { border-radius: 12px; background-size: cover; background-position: center; }
+#pick.has { box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+#pick.has svg { display: none; }
+#flip { border-radius: 50%; }
+#flip svg { width: 27px; height: 27px; }
+#shutter { width: 74px; height: 74px; border-radius: 50%; border: 4px solid #fff; display: grid; place-items: center; }
+#shutter i { width: 60px; height: 60px; border-radius: 30px; background: #fff; transition: width .25s, height .25s, border-radius .25s, background .25s; }
+#shutter:active:not(:disabled) { transform: none; }
+#shutter:active:not(:disabled) i { transform: scale(.9); }
+.video #shutter i { background: var(--rec); }
+.rec #shutter i { width: 30px; height: 30px; border-radius: 7px; }
+#modes { display: flex; justify-content: center; height: 44px; }
+#modes button { width: 84px; height: 44px; font-size: 14px; font-weight: 500; letter-spacing: .03em; }
+#modes span { display: inline-block; padding: 4px 13px; border-radius: 15px; }
+#modes [aria-pressed=true] { color: var(--accent); font-weight: 600; }
+#modes [aria-pressed=true] span { background: rgba(110, 110, 115, .4); }
+.rec #pick, .rec #flip, .rec #modes { opacity: 0; pointer-events: none; }
+
+/* Querformat: Auslöser rechts, wie gewohnt */
+@media (orientation: landscape) and (max-height: 500px) {
+  #ctrl { position: absolute; right: 0; bottom: 0; width: calc(112px + var(--sr)); height: 100vh; height: 100dvh; padding: 14px calc(var(--sr) + 8px) 14px 8px; display: flex; flex-direction: column; justify-content: space-between; }
+  #row { flex: 1; height: auto; flex-direction: column-reverse; }
+  #modes { flex-direction: column; align-items: center; height: 72px; margin-top: 8px; }
+  #modes button { height: 36px; }
+  #bottom { right: 0; }
+  #tools { width: 400px; max-width: calc(100% - 150px - var(--sr) - var(--sl)); margin: 0 calc(112px + var(--sr)) calc(var(--sb) + 10px) 0; }
+  #top { right: calc(var(--sr) + 126px); }
+  #overlay img { max-width: 70vw; max-height: 84vh; }
+}
+
+/* Kamera-Hinweis */
+#error {
+  position: absolute; inset: 0; background: #000; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 14px; padding: 32px 32px 180px; text-align: center;
+}
+#error h1 { font-size: 22px; font-weight: 700; }
+#error p { max-width: 34em; color: #aeaeb2; font-size: 15px; white-space: pre-line; }
+.main { background: var(--accent); color: #000; font-weight: 600; min-height: 50px; padding: 0 24px; border-radius: 25px; }
+
+/* Vorschau und Speichern */
+dialog { border: 0; padding: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: #000; color: #fff; }
+dialog::backdrop { background: #000; }
+#sheet {
+  outline: none;
+  height: 100%; display: flex; flex-direction: column; gap: 10px;
+  padding: calc(var(--st) + 12px) calc(var(--sr) + 16px) calc(var(--sb) + 16px) calc(var(--sl) + 16px);
+}
+#preview { flex: 1; min-height: 0; display: flex; justify-content: center; }
+#preview > * { width: 100%; height: 100%; object-fit: contain; }
+#size { text-align: center; font-size: 13px; font-weight: 600; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+#info { text-align: center; font-size: 14px; color: #aeaeb2; }
+#sheet .row { display: flex; gap: 12px; justify-content: center; margin-top: 4px; }
+#sheet .row button { flex: 1; padding: 0 8px; max-width: 260px; min-height: 50px; border-radius: 25px; }
+#discard { background: #2c2c2e; }
+#discard.sure { background: var(--rec); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="frame">
+    <video id="cam" playsinline muted autoplay></video>
+    <div id="overlay"><img id="pic" alt="" hidden></div>
+  </div>
+</div>
+
+<div id="error" role="alert" hidden>
+  <h1 id="errTitle"></h1>
+  <p id="errText"></p>
+  <button id="retry" class="main">Erneut versuchen</button>
+</div>
+
+<div id="top">
+  <button id="sound" class="glass" aria-label="Ton" aria-pressed="true">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="soundOff" d="M4 3l16 18" hidden/></svg>
+  </button>
+  <div id="time" role="timer">00:00:00</div>
+  <div id="quality" class="glass"></div>
+</div>
+<div id="toast" class="glass" role="status"></div>
+
+<div id="bottom">
+  <div id="tools" class="glass" hidden>
+    <button id="lock" aria-label="Fixieren" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path id="shackle" d="M8 11V7a4 4 0 0 1 7.5-2"/></svg></button>
+    <button id="reset" aria-label="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 3.5v5h5"/></svg></button>
+    <button id="show" aria-label="Bild einblenden" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path id="eyeOff" d="M4 3l16 18" hidden/></svg></button>
+    <div id="slider">
+      <label for="alpha">Transparenz <output id="alphaText" for="alpha">50 %</output></label>
+      <input id="alpha" type="range" min="0" max="100" value="50">
+    </div>
+  </div>
+  <div id="ctrl">
+    <div id="row">
+      <button id="pick" class="glass" aria-label="Bild wählen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5-5 3 3 4-4 5 5"/></svg></button>
+      <button id="shutter" disabled><i></i></button>
+      <button id="flip" class="glass" aria-label="Kamera wechseln"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 11a8 8 0 0 1 13.6-4.7L20 8.5M20 4v4.5h-4.5M19.8 13a8 8 0 0 1-13.6 4.7L4 15.500M4 20v-4.500h4.500"/></svg></button>
+    </div>
+    <div id="modes">
+      <button id="mVideo" aria-pressed="false"><span>VIDEO</span></button>
+      <button id="mPhoto" aria-pressed="true"><span>FOTO</span></button>
+    </div>
+  </div>
+</div>
+<input id="file" type="file" accept="image/*" hidden>
+
+<dialog id="dlg" aria-label="Aufnahme speichern">
+  <div id="sheet" tabindex="-1" autofocus>
+    <div id="preview"></div>
+    <p id="size"></p>
+    <p id="info" role="status"></p>
+    <div class="row">
+      <button id="discard">Verwerfen</button>
+      <button id="save" class="main">Sichern</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const cam = $('cam'), pic = $('pic');
+
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').classList.remove('on'), 3500);
+}
+
+/* ---------- Kamera ---------- */
+let stream = null, facing = 'environment', starting = false;
+let recorder = null, recBusy = false;
+
+let mode = 'photo';
+function setMode(m) {
+  mode = m;
+  document.body.classList.toggle('video', m === 'video');
+  $('mVideo').setAttribute('aria-pressed', m === 'video');
+  $('mPhoto').setAttribute('aria-pressed', m === 'photo');
+  $('sound').hidden = $('time').hidden = m !== 'video';
+  try { localStorage.artMode = m; } catch {}
+  refreshButtons();
+}
+$('mVideo').onclick = () => setMode('video');
+$('mPhoto').onclick = () => setMode('photo');
+
+const camLive = () => !!stream && stream.getVideoTracks()[0]?.readyState === 'live';
+
+function refreshButtons() {
+  const rec = recBusy || !!recorder;
+  $('shutter').disabled = !camLive() || recBusy;
+  $('shutter').setAttribute('aria-label', recorder ? 'Aufnahme beenden' : mode === 'video' ? 'Aufnahme starten' : 'Foto aufnehmen');
+  for (const id of ['flip', 'sound', 'pick', 'mVideo', 'mPhoto']) $(id).disabled = rec || (starting && id !== 'pick');
+  $('reset').disabled = locked;
+}
+
+async function startCamera() {
+  if (starting) return;
+  starting = true;
+  refreshButtons();
+  stream?.getTracks().forEach(t => t.stop()); // iOS erlaubt nur eine aktive Kamera
+  stream = null;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw { name: 'Unsupported' };
+    // Das Mikrofon kommt erst beim Filmen dazu
+    const open = video => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...video, frameRate: { ideal: 30, max: 30 } } });
+    try {
+      // Zuerst echtes 4K verlangen, damit iOS eine passende Kamera auswählt
+      stream = await open({ facingMode: { exact: facing }, width: { min: 3840, ideal: 3840 }, height: { min: 2160, ideal: 2160 } });
+    } catch (e) {
+      if (e.name !== 'OverconstrainedError') throw e;
+      stream = await open({ facingMode: { ideal: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } });
+    }
+    stream.getVideoTracks()[0].addEventListener('ended', onCameraLost);
+    // Vorschau bewusst nicht gespiegelt, sonst würde seitenverkehrt abgepaust.
+    cam.srcObject = stream;
+    $('error').hidden = true;
+    cam.play().catch(() => {});
+  } catch (e) {
+    showCameraError(e);
+  }
+  starting = false;
+  refreshButtons();
+}
+
+// Der Sucher zeigt genau den Ausschnitt, der auch aufgenommen wird
+let mid = { x: innerWidth / 2, y: innerHeight / 2 };
+function layout() {
+  const W = innerWidth, H = innerHeight, vw = cam.videoWidth, vh = cam.videoHeight;
+  let w = W, h = H, x = 0, y = 0;
+  if (vw && (vw > vh) === (W > H)) {
+    const k = Math.min(W / vw, H / vh);
+    w = vw * k; h = vh * k; x = (W - w) / 2; y = (H - h) / 2;
+    if (H > W) y = Math.min(H - h, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--st')) || 0);
+  }
+  Object.assign($('frame').style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto', width: w + 'px', height: h + 'px' });
+  mid = { x: x + w / 2, y: y + h / 2 };
+}
+addEventListener('resize', layout);
+cam.addEventListener('loadedmetadata', layout);
+cam.addEventListener('resize', layout);
+
+// Zeigt an, was die Kamera tatsächlich liefert
+function showQuality() {
+  const short = Math.min(cam.videoWidth, cam.videoHeight);
+  const fps = Math.round(stream?.getVideoTracks()[0]?.getSettings().frameRate || 0);
+  $('quality').textContent = !short ? '' : (short >= 2160 ? '4K' : short + 'p') + (fps ? ' · ' + fps : '');
+}
+cam.addEventListener('loadedmetadata', showQuality);
+cam.addEventListener('resize', showQuality);
+
+function onCameraLost() {
+  if (this !== stream?.getVideoTracks()[0]) return;
+  stopRecording();
+  refreshButtons();
+  if (!document.hidden) startCamera();
+}
+
+function showCameraError(e) {
+  const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const [title, text] = {
+    NotAllowedError: ['Kein Zugriff auf die Kamera',
+      installed ? 'Zum Abpausen braucht die App deine Kamera.\n\nSchließe die App ganz, öffne sie neu und tippe auf „Erlauben“.\n\nHilft das nicht: Einstellungen › Apps › Safari › Kamera.' :
+      'Zum Abpausen braucht die App deine Kamera.\n\nTippe in Safari links in der Adressleiste auf das Seitenmenü, dann auf „Website-Einstellungen“, und stelle „Kamera“ auf „Erlauben“. Lade die Seite danach neu.\n\nHilft das nicht: Einstellungen › Apps › Safari › Kamera.'],
+    NotFoundError: ['Keine Kamera gefunden', 'An diesem Gerät ist keine Kamera verfügbar.'],
+    NotReadableError: ['Kamera ist belegt', 'Schließe andere Apps, die die Kamera verwenden, und versuche es erneut.'],
+    Unsupported: ['Kamera hier nicht verfügbar',
+      'Die Kamera funktioniert nur, wenn du die Seite in Safari über eine https-Adresse öffnest, nicht aus der Dateien-App oder einer Vorschau.']
+  }[e.name] || ['Kamera startet nicht', 'Lade die Seite neu oder versuche es erneut.'];
+  $('errTitle').textContent = title;
+  $('errText').textContent = text;
+  $('error').hidden = false;
+}
+
+$('retry').onclick = startCamera;
+$('flip').onclick = () => {
+  facing = facing === 'environment' ? 'user' : 'environment';
+  startCamera();
+};
+
+/* ---------- Galeriebild (nur Anzeige-Ebene) ---------- */
+let pos, locked = false, visible = true, picUrl = null;
+
+function draw() {
+  pic.style.transform = `translate(${pos.x}px, ${pos.y}px) rotate(${pos.r}rad) scale(${pos.s})`;
+}
+function resetPos() { pos = { x: 0, y: 0, s: 1, r: 0 }; draw(); }
+function setLocked(v) {
+  locked = v;
+  pointers.clear();
+  $('lock').setAttribute('aria-pressed', v);
+  $('shackle').setAttribute('d', v ? 'M8 11V7a4 4 0 0 1 8 0v4' : 'M8 11V7a4 4 0 0 1 7.5-2');
+  refreshButtons();
+}
+function setVisible(v) {
+  visible = v;
+  $('overlay').style.visibility = v ? '' : 'hidden';
+  $('show').setAttribute('aria-pressed', v);
+  $('eyeOff').toggleAttribute('hidden', v);
+}
+function setAlpha() {
+  const t = +$('alpha').value;
+  pic.style.opacity = 1 - t / 100;
+  $('alphaText').textContent = t + ' %';
+  $('alpha').style.setProperty('--v', t + '%');
+}
+
+$('pick').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  const url = URL.createObjectURL(file), probe = new Image();
+  probe.src = url;
+  try { await probe.decode(); } catch {
+    URL.revokeObjectURL(url);
+    return toast('Dieses Bild lässt sich nicht öffnen.');
+  }
+  pic.src = url;
+  if (picUrl) URL.revokeObjectURL(picUrl);
+  picUrl = url;
+  pic.hidden = $('tools').hidden = false;
+  $('pick').classList.add('has');
+  $('pick').style.backgroundImage = `url(${url})`;
+  resetPos(); setVisible(true); setLocked(false); setAlpha();
+  toast('Ein Finger verschiebt, zwei Finger zoomen und drehen.');
+};
+$('alpha').oninput = setAlpha;
+$('lock').onclick = () => { setLocked(!locked); toast(locked ? 'Bild fixiert' : 'Bild lässt sich bewegen'); };
+$('reset').onclick = () => { resetPos(); toast('Position zurückgesetzt'); };
+$('show').onclick = () => { setVisible(!visible); toast(visible ? 'Bild eingeblendet' : 'Bild ausgeblendet'); };
+
+/* Gesten: Jede Fingerbewegung wird als kleine Änderung angewendet. */
+const pointers = new Map(), stage = $('stage');
+const center = p => ({ x: p.x - mid.x, y: p.y - mid.y });
+
+stage.addEventListener('pointerdown', e => {
+  if (pic.hidden || locked || !visible || pointers.size >= 2) return;
+  pointers.set(e.pointerId, center(e));
+  try { stage.setPointerCapture(e.pointerId); } catch {}
+});
+stage.addEventListener('pointermove', e => {
+  const a = pointers.get(e.pointerId);
+  if (!a) return;
+  const b = center(e);
+  pointers.set(e.pointerId, b);
+  const other = [...pointers].find(([id]) => id !== e.pointerId)?.[1];
+  if (!other) {
+    pos.x += b.x - a.x; pos.y += b.y - a.y;
+  } else {
+    // Zoom und Drehung um den anderen, ruhenden Finger
+    const d0 = Math.hypot(a.x - other.x, a.y - other.y), d1 = Math.hypot(b.x - other.x, b.y - other.y);
+    if (d0 < 1 || d1 < 1) return;
+    const s = Math.min(20, Math.max(.1, pos.s * d1 / d0)), k = s / pos.s;
+    const r = Math.atan2(b.y - other.y, b.x - other.x) - Math.atan2(a.y - other.y, a.x - other.x);
+    const cos = Math.cos(r) * k, sin = Math.sin(r) * k;
+    const dx = pos.x - other.x, dy = pos.y - other.y;
+    pos = { x: other.x + dx * cos - dy * sin, y: other.y + dx * sin + dy * cos, s, r: pos.r + r };
+  }
+  draw();
+});
+for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  stage.addEventListener(t, e => pointers.delete(e.pointerId));
+// Safari soll nicht die ganze Seite zoomen
+for (const t of ['gesturestart', 'gesturechange', 'dblclick'])
+  document.addEventListener(t, e => e.preventDefault(), { passive: false });
+
+/* ---------- Foto: nur das Kamerabild auf ein Canvas ---------- */
+function takePhoto() {
+  if (!cam.videoWidth) return toast('Die Kamera ist noch nicht bereit.');
+  const c = document.createElement('canvas');
+  c.width = cam.videoWidth;
+  c.height = cam.videoHeight;
+  c.getContext('2d').drawImage(cam, 0, 0);
+  c.toBlob(b => {
+    if (!b) return toast('Das Foto hat nicht geklappt.');
+    const rec = newRec('image/jpeg');
+    keep(rec, b); // Sicherungskopie, falls die App vor dem Sichern beendet wird
+    openSheet(rec, [b], true);
+  }, 'image/jpeg', .93);
+  cam.classList.add('blink');
+  setTimeout(() => cam.classList.remove('blink'), 90);
+}
+
+/* ---------- Video: direkt vom Kamera-Stream ---------- */
+let soundOn = true, recTimer;
+
+$('sound').onclick = () => {
+  soundOn = !soundOn;
+  $('sound').setAttribute('aria-pressed', soundOn);
+  toast(soundOn ? 'Ton an' : 'Ton aus');
+  $('soundOff').toggleAttribute('hidden', soundOn);
+};
+$('shutter').onclick = () => recorder ? stopRecording() : mode === 'video' ? startRecording() : takePhoto();
+
+function stopRecording() {
+  if (recorder?.state === 'recording') recorder.stop();
+}
+
+async function startRecording() {
+  if (recBusy || !camLive()) return;
+  if (!window.MediaRecorder) return toast('Dieser Browser kann keine Videos aufnehmen.');
+  recBusy = true;
+  refreshButtons();
+  let mic = null;
+  if (soundOn) {
+    try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { toast('Kein Zugriff auf das Mikrofon. Das Video hat keinen Ton.'); }
+  }
+  const endMic = () => mic?.getTracks().forEach(t => t.stop());
+  try {
+    if (!camLive() || document.hidden) throw 0;
+    const source = new MediaStream([stream.getVideoTracks()[0], ...(mic ? mic.getAudioTracks() : [])]);
+    const type = ['video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(source, { ...(type && { mimeType: type }), videoBitsPerSecond: Math.max(6e6, cam.videoWidth * cam.videoHeight * 3) }); // 4K: rund 25 Mbit/s
+    const meta = newRec((rec.mimeType || type || 'video/mp4').split(';')[0]);
+    const parts = [];
+    // Alle 2 Sekunden auf dem Gerät ablegen: schont den Arbeitsspeicher und übersteht einen Absturz
+    rec.ondataavailable = e => { if (e.data.size) parts.push(keep(meta, e.data)); };
+    rec.onstop = async () => {
+      endMic();
+      clearInterval(recTimer);
+      document.body.classList.remove('rec');
+      $('time').textContent = '00:00:00';
+      const blobs = await Promise.all(parts);
+      recorder = null;
+      refreshButtons();
+      if (blobs.length) openSheet(meta, blobs, true);
+      else toast('Die Aufnahme hat nicht geklappt.');
+    };
+    rec.start(2000);
+    recorder = rec;
+    const t0 = performance.now();
+    const tick = () => {
+      const s = Math.floor((performance.now() - t0) / 1000), p = n => String(n).padStart(2, '0');
+      $('time').textContent = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(p).join(':');
+    };
+    tick();
+    recTimer = setInterval(tick, 250);
+    document.body.classList.add('rec');
+  } catch {
+    endMic();
+    toast('Die Aufnahme konnte nicht starten.');
+  }
+  recBusy = false;
+  refreshButtons();
+}
+
+/* ---------- Zwischenspeicher auf dem Gerät (IndexedDB) ---------- */
+const done = req => new Promise((ok, no) => { req.onsuccess = () => ok(req.result); req.onerror = () => no(req.error); });
+const db = new Promise((ok, no) => {
+  const req = indexedDB.open('art-kamera', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('parts', { autoIncrement: true });
+  req.onsuccess = () => ok(req.result);
+  req.onerror = () => no(req.error);
+});
+db.catch(() => {});
+const table = async mode => (await db).transaction('parts', mode).objectStore('parts');
+
+function newRec(type) {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const ext = type.includes('jpeg') ? 'jpg' : type.includes('webm') ? 'webm' : 'mp4';
+  return {
+    id: Date.now(), type,
+    name: `Art_${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${ext}`
+  };
+}
+// Legt ein Stück ab und gibt die gespeicherte Fassung zurück (oder das Original, falls das nicht geht)
+async function keep(rec, blob) {
+  try {
+    const key = await done((await table('readwrite')).add({ ...rec, blob }));
+    return (await done((await table('readonly')).get(key))).blob;
+  } catch { return blob; }
+}
+async function forget(id) {
+  try {
+    const req = (await table('readwrite')).openCursor();
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return;
+      if (c.value.id === id) c.delete();
+      c.continue();
+    };
+  } catch {}
+}
+// Aufnahmen anbieten, die beim letzten Mal nicht gesichert wurden
+async function recover() {
+  try {
+    const rows = await done((await table('readonly')).getAll());
+    if (!rows.length || shot || recorder || recBusy) return;
+    const { id, type, name } = rows[0];
+    openSheet({ id, type, name }, rows.filter(r => r.id === id).map(r => r.blob), false);
+  } catch {}
+}
+
+/* ---------- Sichern in der Galerie ---------- */
+let shot = null;
+
+function openSheet(rec, blobs, fresh) {
+  const file = new File(blobs, rec.name, { type: rec.type }), url = URL.createObjectURL(file);
+  let share = false;
+  try { share = !!navigator.canShare?.({ files: [file] }); } catch {}
+  shot = { id: rec.id, file, url, share, saved: false, fails: 0 };
+
+  const isVideo = rec.type.startsWith('video');
+  const el = document.createElement(isVideo ? 'video' : 'img');
+  const hint = (fresh ? '' : 'Diese Aufnahme ist noch nicht gesichert. ') + (share
+    ? `Wähle im Menü „${isVideo ? 'Video' : 'Bild'} sichern“, dann liegt die Aufnahme in deiner Galerie.`
+    : 'Die Aufnahme wird als Download gespeichert.');
+  // Auflösung aus der fertigen Datei lesen, nicht aus den Einstellungen
+  el.onloadedmetadata = el.onload = () => {
+    const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
+    $('size').textContent = `${w} × ${h} · ${(file.size / 1e6).toFixed(1).replace('.', ',')} MB`;
+  };
+  if (isVideo) { el.controls = el.playsInline = true; el.preload = 'metadata'; el.src = url + '#t=0.01'; }
+  else { el.alt = 'Aufgenommenes Foto'; el.src = url; }
+  $('size').textContent = '';
+  $('preview').replaceChildren(el);
+  $('info').textContent = hint;
+  $('save').textContent = share ? 'In Galerie sichern' : 'Herunterladen';
+  setDiscard('Verwerfen');
+  $('dlg').showModal();
+  if (fresh && share && !document.hidden) shareShot(true); // Teilen-Menü gleich öffnen
+}
+function setDiscard(text, sure = false) {
+  $('discard').textContent = text;
+  $('discard').classList.toggle('sure', sure);
+}
+function closeSheet() {
+  const { url, id } = shot;
+  shot = null;
+  forget(id).then(() => setTimeout(recover, 300));
+  $('preview').replaceChildren();
+  $('dlg').close();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+function download() {
+  const a = document.createElement('a');
+  a.href = shot.url;
+  a.download = shot.file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  shot.saved = true;
+  shot.share = false;
+  $('save').textContent = 'Herunterladen';
+  $('info').textContent = 'Der Download wurde gestartet. Du findest die Datei in deinen Downloads.';
+  setDiscard('Schließen');
+}
+
+async function shareShot(auto) {
+  $('save').disabled = $('discard').disabled = true;
+  try {
+    await navigator.share({ files: [shot.file] }); // nur Dateien, damit „Bild/Video sichern“ erscheint
+    closeSheet();
+    toast('Fertig');
+  } catch (e) {
+    // Abgebrochen oder automatisch nicht erlaubt: Die Aufnahme bleibt hier offen
+    if (e.name !== 'AbortError' && !auto) {
+      if (++shot.fails < 2) $('info').textContent = 'Das hat nicht geklappt. Tippe bitte noch einmal auf „In Galerie sichern“.';
+      else {
+        shot.share = false;
+        $('save').textContent = 'Herunterladen';
+        $('info').textContent = 'Das Teilen-Menü funktioniert gerade nicht. Du kannst die Aufnahme stattdessen herunterladen.';
+      }
+    }
+  }
+  $('save').disabled = $('discard').disabled = false;
+}
+$('save').onclick = () => shot.share ? shareShot(false) : download();
+$('discard').onclick = () => {
+  // Nichts mit einem versehentlichen Tippen verlieren
+  if (!shot.saved && !$('discard').classList.contains('sure')) return setDiscard('Wirklich verwerfen?', true);
+  closeSheet();
+};
+$('dlg').addEventListener('cancel', e => e.preventDefault());
+
+/* ---------- Bildschirm an lassen, Rückkehr in die App ---------- */
+let wake = null;
+async function keepAwake() {
+  if (document.hidden || (wake && !wake.released)) return;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+document.addEventListener('pointerup', keepAwake);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return stopRecording(); // iOS stoppt die Kamera im Hintergrund: Aufnahme retten
+  keepAwake();
+  cam.play().catch(() => {});
+  setTimeout(() => {
+    if (document.hidden || recorder || recBusy || !$('error').hidden) return;
+    if (!camLive() || stream.getVideoTracks()[0].muted) startCamera();
+  }, 800);
+});
+
+resetPos();
+let lastMode;
+try { lastMode = localStorage.artMode; } catch {}
+setMode(lastMode === 'video' ? 'video' : 'photo');
+layout();
+keepAwake();
+navigator.storage?.persist?.().catch(() => {});
+startCamera().then(recover);
+if (location.protocol === 'https:') navigator.serviceWorker?.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
