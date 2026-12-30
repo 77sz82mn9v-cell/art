@@ -558,7 +558,7 @@ function takePhoto() {
 }
 
 /* ---------- Video: direkt vom Kamera-Stream ---------- */
-let soundOn = true, recTimer;
+let soundOn = true, recTimer, recStart = 0;
 
 $('sound').onclick = () => {
   soundOn = !soundOn;
@@ -566,10 +566,14 @@ $('sound').onclick = () => {
   toast(soundOn ? 'Ton an' : 'Ton aus');
   $('soundOff').toggleAttribute('hidden', soundOn);
 };
-$('shutter').onclick = () => recorder ? stopRecording() : mode === 'video' ? startRecording() : takePhoto();
+$('shutter').onclick = () => recorder ? tapStop() : mode === 'video' ? startRecording() : takePhoto();
 
 function stopRecording() {
   if (recorder?.state === 'recording') recorder.stop();
+}
+// Antippen beendet frühestens nach 1 Sekunde, sonst wäre in der Datei noch kein Bild
+function tapStop() {
+  setTimeout(rec => rec === recorder && stopRecording(), Math.max(0, recStart + 1000 - performance.now()), recorder);
 }
 
 async function startRecording() {
@@ -607,9 +611,9 @@ async function startRecording() {
     };
     rec.start(2000);
     recorder = rec;
-    const t0 = performance.now();
+    recStart = performance.now();
     const tick = () => {
-      const s = Math.floor((performance.now() - t0) / 1000), p = n => String(n).padStart(2, '0');
+      const s = Math.floor((performance.now() - recStart) / 1000), p = n => String(n).padStart(2, '0');
       $('time').textContent = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(p).join(':');
     };
     tick();
@@ -687,7 +691,7 @@ function openSheet(rec, blobs, fresh) {
   // Auflösung aus der fertigen Datei lesen, nicht aus den Einstellungen
   el.onloadedmetadata = el.onload = () => {
     const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
-    $('size').textContent = `${w} × ${h} · ${(file.size / 1e6).toFixed(1).replace('.', ',')} MB`;
+    $('size').textContent = `${w ? `${w} × ${h} · ` : ''}${(file.size / 1e6).toFixed(1).replace('.', ',')} MB`;
   };
   if (isVideo) { el.controls = el.playsInline = true; el.preload = 'metadata'; el.src = url + '#t=0.01'; }
   else { el.alt = 'Aufgenommenes Foto'; el.src = url; }
