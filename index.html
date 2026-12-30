@@ -19,7 +19,7 @@
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 :root {
-  --glass: rgba(40, 40, 42, .5);
+  --glass: rgba(30, 30, 32, .6);
   --accent: #ffd60a;
   --rec: #ff3b30;
   --st: env(safe-area-inset-top, 0px);
@@ -45,6 +45,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #frame { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 #cam { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .12s; }
 #cam.blink { opacity: 0; transition: none; }
+.switch #cam { opacity: 0; }
 #overlay { position: absolute; inset: 0; display: grid; place-items: center; }
 #overlay img { max-width: 92vw; max-height: 70vh; display: block; will-change: transform; -webkit-user-drag: none; }
 
@@ -59,12 +60,18 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #sound svg { width: 21px; height: 21px; }
 #sound[aria-pressed=false] { color: var(--accent); }
 #time {
-  position: absolute; left: 50%; transform: translateX(-50%); padding: 1px 8px; border-radius: 5px;
-  font-size: 20px; font-variant-numeric: tabular-nums; text-shadow: 0 0 6px rgba(0,0,0,.5);
+  position: absolute; left: 50%; transform: translateX(-50%); padding: 1px 9px; border-radius: 6px;
+  font-size: 19px; font-variant-numeric: tabular-nums;
 }
-.rec #time { background: var(--rec); text-shadow: none; }
-#quality { margin-left: auto; padding: 5px 11px; border-radius: 15px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-#quality:empty { display: none; }
+.rec #time { background: var(--rec); }
+#quality {
+  margin-left: auto; height: 32px; padding: 0 3px; border-radius: 16px; pointer-events: auto;
+  display: flex; align-items: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+#quality button { position: relative; min-width: 36px; height: 32px; padding: 0 5px; text-align: right; }
+#quality #qFps { text-align: left; }
+#quality button::after { content: ""; position: absolute; inset: -6px -4px; } /* Tippfläche 44 px */
+#quality button:disabled { opacity: 1; }
 #toast {
   position: absolute; top: calc(var(--st) + 66px); left: 50%; transform: translateX(-50%);
   width: max-content; max-width: calc(100vw - 40px); padding: 8px 16px; border-radius: 18px;
@@ -88,7 +95,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 #alpha::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #fff var(--v, 50%), rgba(255,255,255,.3) var(--v, 50%)); }
 #alpha::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 5px rgba(0,0,0,.35); }
 
-#ctrl { width: 100%; background: rgba(0, 0, 0, .4); padding: 8px calc(var(--sr) + 24px) max(6px, calc(var(--sb) - 12px)) calc(var(--sl) + 24px); }
+#ctrl { width: 100%; background: rgba(0, 0, 0, .5); padding: 8px calc(var(--sr) + 24px) max(6px, calc(var(--sb) - 12px)) calc(var(--sl) + 24px); }
 #row { max-width: 420px; margin: 0 auto; height: 78px; display: flex; justify-content: space-between; align-items: center; }
 #pick, #flip { width: 52px; height: 52px; display: grid; place-items: center; }
 #pick { border-radius: 12px; background-size: cover; background-position: center; }
@@ -168,8 +175,10 @@ dialog::backdrop { background: #000; }
   <button id="sound" class="glass" aria-label="Ton" aria-pressed="true">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="soundOff" d="M4 3l16 18" hidden/></svg>
   </button>
-  <div id="time" role="timer">00:00:00</div>
-  <div id="quality" class="glass"></div>
+  <div id="time" class="glass" role="timer">00:00:00</div>
+  <div id="quality" class="glass" hidden>
+    <button id="qRes">4K</button><span aria-hidden="true">·</span><button id="qFps">30</button>
+  </div>
 </div>
 <div id="toast" class="glass" role="status"></div>
 
@@ -232,12 +241,72 @@ function setMode(m) {
   document.body.classList.toggle('video', m === 'video');
   $('mVideo').setAttribute('aria-pressed', m === 'video');
   $('mPhoto').setAttribute('aria-pressed', m === 'photo');
-  $('sound').hidden = $('time').hidden = m !== 'video';
+  $('sound').hidden = $('time').hidden = $('quality').hidden = m !== 'video';
   try { localStorage.artMode = m; } catch {}
   refreshButtons();
+  const w = wanted();
+  if (stream && (opened.res !== w.res || opened.fps !== w.fps)) startCamera();
 }
 $('mVideo').onclick = () => setMode('video');
 $('mPhoto').onclick = () => setMode('photo');
+
+/* Videoqualität, oben rechts umschaltbar. Fotos nutzen immer die höchste Auflösung. */
+const quality = { res: 2160, fps: 30 };
+let opened = null; // womit die Kamera zuletzt gestartet wurde
+try {
+  const q = JSON.parse(localStorage.artQuality);
+  if ([1080, 2160].includes(q.res) && [30, 60].includes(q.fps)) Object.assign(quality, q);
+} catch {}
+// Kameras, die 60 fps geschafft haben, z. B. { environment1080: deviceId }; false: geht nicht
+const fast = {};
+try { Object.assign(fast, JSON.parse(localStorage.artFast)); } catch {}
+const NO60 = '60 fps sind mit dieser Kamera im Browser nicht möglich.';
+const wanted = () => mode === 'photo' ? { res: 2160, fps: 30 } : { ...quality };
+
+// Was die Kamera tatsächlich liefert
+function current() {
+  const s = stream?.getVideoTracks()[0]?.getSettings() || {};
+  const short = Math.min(s.width || 0, s.height || 0) || Math.min(cam.videoWidth, cam.videoHeight);
+  return { short, rate: Math.round(s.frameRate || 0), res: short >= 2160 ? 2160 : 1080, fps: s.frameRate > 40 ? 60 : 30 };
+}
+function showQuality() {
+  const { short, rate } = current();
+  if (!short) return;
+  $('qRes').textContent = short >= 2160 ? '4K' : short === 1080 ? 'HD' : short + 'p';
+  $('qFps').textContent = rate || '–';
+  $('qRes').setAttribute('aria-label', `Auflösung ${$('qRes').textContent}, umschalten`);
+  $('qFps').setAttribute('aria-label', `${$('qFps').textContent} Bilder pro Sekunde, umschalten`);
+}
+cam.addEventListener('loadedmetadata', showQuality);
+cam.addEventListener('resize', showQuality);
+
+function changeQuality(what) {
+  const { res, fps } = current(), before = { ...quality };
+  if (what === 'fps' && fps === 30 && [res, 1080].every(r => fast[facing + r] === false)) return toast(NO60);
+  quality.res = what === 'res' ? 3240 - res : res;
+  quality.fps = what === 'fps' ? 90 - fps : fps;
+  startCamera({ what, res, fps, before });
+}
+$('qRes').onclick = () => changeQuality('res');
+$('qFps').onclick = () => changeQuality('fps');
+
+// Nach dem Start: Abweichungen vom Wunsch melden und die angetippte Einstellung merken
+function settleQuality(tap) {
+  const want = opened, got = current();
+  const no4k = want.res > got.res, no60 = want.fps > got.fps;
+  if (mode === 'video') {
+    if (no60 && want.res === 2160 && !no4k && tap?.what !== 'fps') toast('4K geht mit dieser Kamera nur mit 30 fps.');
+    else if (no60) toast(NO60);
+    else if (no4k) toast(want.fps === 60 ? '60 fps gehen mit dieser Kamera nur in HD.' : 'Diese Kamera liefert kein 4K.');
+    else if (tap) toast(`${got.res === 2160 ? '4K' : 'HD'} mit ${got.fps} fps`);
+  }
+  if (!tap) return;
+  // Hat das Antippen nichts geändert, gilt der alte Wunsch weiter (etwa für die andere Kamera)
+  const same = got.res === tap.res && got.fps === tap.fps;
+  Object.assign(quality, same ? tap.before : { res: got.res, fps: got.fps });
+  opened = { ...quality };
+  try { localStorage.artQuality = JSON.stringify(quality); } catch {}
+}
 
 const camLive = () => !!stream && stream.getVideoTracks()[0]?.readyState === 'live';
 
@@ -245,32 +314,92 @@ function refreshButtons() {
   const rec = recBusy || !!recorder;
   $('shutter').disabled = !camLive() || recBusy;
   $('shutter').setAttribute('aria-label', recorder ? 'Aufnahme beenden' : mode === 'video' ? 'Aufnahme starten' : 'Foto aufnehmen');
+  document.body.classList.toggle('switch', starting);
   for (const id of ['flip', 'sound', 'pick', 'mVideo', 'mPhoto']) $(id).disabled = rec || (starting && id !== 'pick');
+  $('qRes').disabled = $('qFps').disabled = rec || !camLive();
   $('reset').disabled = locked;
 }
 
-async function startCamera() {
+// Das Mikrofon kommt erst beim Filmen dazu
+const getCam = (res, fps, strict, id) => {
+  const w = res === 2160 ? 3840 : 1920;
+  const size = n => !strict ? { ideal: n } : res === 2160 ? { min: n, ideal: n } : { exact: n };
+  return navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      ...(id && { deviceId: { exact: id } }),
+      facingMode: strict ? { exact: facing } : { ideal: facing },
+      width: size(w), height: size(res),
+      frameRate: fps === 60 ? { min: 50, ideal: 60 } : { ideal: 30, max: 30 }
+    }
+  });
+};
+
+const stopCam = s => s?.getTracks().forEach(t => t.stop());
+
+// iPhones haben hinten mehrere Kameras, und nicht jede gibt 60 fps frei: der Reihe nach probieren
+async function openFast(res) {
+  const key = facing + res;
+  if (fast[key] === false) return null;
+  const ids = fast[key] ? [fast[key], null] : [null]; // null: die Standardkamera
+  let sure = true;
+  for (let i = 0; i < ids.length; i++) {
+    let s;
+    try { s = await getCam(res, 60, true, ids[i]); } catch (e) {
+      if (e.name === 'NotAllowedError') throw e;
+      if (e.name !== 'OverconstrainedError') sure = false; // etwa gerade belegt: später noch einmal versuchen
+      continue;
+    }
+    // Safari nimmt 60 fps teils an und liefert trotzdem 30: nachsehen, was wirklich ankommt
+    const got = s.getVideoTracks()[0].getSettings();
+    if (got.frameRate > 40) {
+      fast[key] = got.deviceId || '';
+      try { localStorage.artFast = JSON.stringify(fast, (k, v) => v || undefined); } catch {}
+      return s;
+    }
+    if (!ids[i]) {
+      toast('Suche eine Kamera mit 60 fps …');
+      const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      // Ultraweitwinkel und Tele auslassen, sie würden den Ausschnitt verändern
+      ids.push(...all.filter(d => d.kind === 'videoinput' && d.label && !ids.includes(d.deviceId) &&
+        d.deviceId !== got.deviceId && !/ultra|tele/i.test(d.label)).map(d => d.deviceId));
+    }
+    stopCam(s);
+  }
+  if (sure) fast[key] = false;
+  return null;
+}
+
+// Erst genau den Wunsch versuchen, dann das Nächstbeste, zuletzt irgendeine Kamera
+async function openCamera({ res, fps }, tap) {
+  if (fps === 60) {
+    // Wurde gerade 60 angetippt, ist die Bildrate wichtiger als 4K
+    const s = await openFast(res) || (res === 2160 && tap?.what === 'fps' && await openFast(1080));
+    if (s) return s;
+  }
+  try { return await getCam(res, 30, true); } catch (e) {
+    if (e.name === 'NotAllowedError') throw e;
+  }
+  return getCam(res, 30, false);
+}
+
+async function startCamera(tap) {
   if (starting) return;
   starting = true;
   refreshButtons();
-  stream?.getTracks().forEach(t => t.stop()); // iOS erlaubt nur eine aktive Kamera
+  stopCam(stream); // iOS erlaubt nur eine aktive Kamera
   stream = null;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw { name: 'Unsupported' };
-    // Das Mikrofon kommt erst beim Filmen dazu
-    const open = video => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...video, frameRate: { ideal: 30, max: 30 } } });
-    try {
-      // Zuerst echtes 4K verlangen, damit iOS eine passende Kamera auswählt
-      stream = await open({ facingMode: { exact: facing }, width: { min: 3840, ideal: 3840 }, height: { min: 2160, ideal: 2160 } });
-    } catch (e) {
-      if (e.name !== 'OverconstrainedError') throw e;
-      stream = await open({ facingMode: { ideal: facing }, width: { ideal: 3840 }, height: { ideal: 2160 } });
-    }
+    opened = wanted();
+    stream = await openCamera(opened, tap);
     stream.getVideoTracks()[0].addEventListener('ended', onCameraLost);
     // Vorschau bewusst nicht gespiegelt, sonst würde seitenverkehrt abgepaust.
     cam.srcObject = stream;
     $('error').hidden = true;
     cam.play().catch(() => {});
+    showQuality();
+    settleQuality(tap);
   } catch (e) {
     showCameraError(e);
   }
@@ -295,15 +424,6 @@ addEventListener('resize', layout);
 cam.addEventListener('loadedmetadata', layout);
 cam.addEventListener('resize', layout);
 
-// Zeigt an, was die Kamera tatsächlich liefert
-function showQuality() {
-  const short = Math.min(cam.videoWidth, cam.videoHeight);
-  const fps = Math.round(stream?.getVideoTracks()[0]?.getSettings().frameRate || 0);
-  $('quality').textContent = !short ? '' : (short >= 2160 ? '4K' : short + 'p') + (fps ? ' · ' + fps : '');
-}
-cam.addEventListener('loadedmetadata', showQuality);
-cam.addEventListener('resize', showQuality);
-
 function onCameraLost() {
   if (this !== stream?.getVideoTracks()[0]) return;
   stopRecording();
@@ -327,7 +447,7 @@ function showCameraError(e) {
   $('error').hidden = false;
 }
 
-$('retry').onclick = startCamera;
+$('retry').onclick = () => startCamera();
 $('flip').onclick = () => {
   facing = facing === 'environment' ? 'user' : 'environment';
   startCamera();
@@ -466,8 +586,10 @@ async function startRecording() {
   try {
     if (!camLive() || document.hidden) throw 0;
     const source = new MediaStream([stream.getVideoTracks()[0], ...(mic ? mic.getAudioTracks() : [])]);
+    // HD 10, 4K 25 Mbit/s, bei 60 fps das 1,6-Fache
+    const bits = Math.round(Math.max(10e6, cam.videoWidth * cam.videoHeight * 3) * (current().fps === 60 ? 1.6 : 1));
     const type = ['video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
-    const rec = new MediaRecorder(source, { ...(type && { mimeType: type }), videoBitsPerSecond: Math.max(6e6, cam.videoWidth * cam.videoHeight * 3) }); // 4K: rund 25 Mbit/s
+    const rec = new MediaRecorder(source, { ...(type && { mimeType: type }), videoBitsPerSecond: bits });
     const meta = newRec((rec.mimeType || type || 'video/mp4').split(';')[0]);
     const parts = [];
     // Alle 2 Sekunden auf dem Gerät ablegen: schont den Arbeitsspeicher und übersteht einen Absturz

@@ -1,6 +1,6 @@
 # Art
 
-Kamera-App für den Home-Bildschirm (Web-App über GitHub Pages): Ein Bild aus der Galerie liegt halbtransparent über dem Live-Kamerabild, damit man es auf Papier abpausen kann. Fotos und Videos (bis 4K, 30 fps) zeigen nur das Kamerabild.
+Kamera-App für den Home-Bildschirm (Web-App über GitHub Pages): Ein Bild aus der Galerie liegt halbtransparent über dem Live-Kamerabild, damit man es auf Papier abpausen kann. Fotos und Videos zeigen nur das Kamerabild. Videos wahlweise in HD oder 4K und mit 30 oder 60 fps, soweit Safari die Kamera dafür freigibt.
 
 Alle Bilder und Aufnahmen bleiben auf dem Gerät.
 
