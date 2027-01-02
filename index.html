@@ -174,6 +174,8 @@ dialog::backdrop { background: #000; }
 #sheet .row button { flex: 1; padding: 0 8px; max-width: 260px; min-height: 50px; border-radius: 25px; }
 #discard { background: #2c2c2e; }
 #discard.sure { background: var(--rec); }
+#later { align-self: center; min-height: 44px; margin-bottom: -6px; padding: 0 28px; color: #aeaeb2; }
+#preview .check { display: grid; place-items: center; font-size: 110px; color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -246,6 +248,7 @@ dialog::backdrop { background: #000; }
       <button id="discard">Verwerfen</button>
       <button id="save" class="main">Sichern</button>
     </div>
+    <button id="later" hidden>Später</button>
   </div>
 </dialog>
 
@@ -472,8 +475,8 @@ function onCameraLost() {
   if (!document.hidden) startCamera();
 }
 
+const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 function showCameraError(e) {
-  const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const [title, text] = {
     NotAllowedError: ['Kein Zugriff auf die Kamera',
       installed ? 'Zum Abpausen braucht die App deine Kamera.\n\nSchließe die App ganz, öffne sie neu und tippe auf „Erlauben“.\n\nHilft das nicht: Einstellungen › Apps › Safari › Kamera.' :
@@ -745,7 +748,14 @@ async function startRecording() {
     const meta = newRec((rec.mimeType || type || 'video/mp4').split(';')[0]);
     const parts = [];
     // Alle 2 Sekunden auf dem Gerät ablegen: schont den Arbeitsspeicher und übersteht einen Absturz
-    rec.ondataavailable = e => { if (e.data.size) parts.push(keep(meta, e.data)); };
+    let held = 0; // was sich nicht ablegen ließ und im Arbeitsspeicher bleibt
+    rec.ondataavailable = e => {
+      if (!e.data.size) return;
+      parts.push(keep(meta, e.data).then(blob => {
+        if (blob === e.data && (held += blob.size) > 100e6) { meta.full = true; stopRecording(); }
+        return blob;
+      }));
+    };
     rec.onstop = async () => {
       endMic();
       clearInterval(recTimer);
@@ -815,104 +825,485 @@ async function keep(rec, blob) {
 }
 async function forget(id) {
   try {
-    const req = (await table('readwrite')).openCursor();
+    const rows = await table('readwrite'), req = rows.openCursor();
     req.onsuccess = () => {
       const c = req.result;
       if (!c) return;
       if (c.value.id === id) c.delete();
       c.continue();
     };
+    await new Promise(ok => { rows.transaction.oncomplete = rows.transaction.onabort = ok; });
   } catch {}
 }
 // Aufnahmen anbieten, die beim letzten Mal nicht gesichert wurden
 async function recover() {
   try {
-    const rows = await done((await table('readonly')).getAll());
+    const rows = (await done((await table('readonly')).getAll())).filter(r => !later.has(r.id));
     if (!rows.length || shot || recorder || recBusy) return;
     const { id, type, name } = rows[0];
     openSheet({ id, type, name }, rows.filter(r => r.id === id).map(r => r.blob), false);
   } catch {}
 }
 
+/* ---------- Lange Videos in Teile schneiden ---------- */
+// Beim Teilen lädt Safari eine Datei mehrfach in den Arbeitsspeicher und stürzt bei großen Videos ab.
+// Deshalb werden sie an vollständigen Bildern (Keyframes) geteilt. Bild und Ton werden nur kopiert,
+// und jeder Teil bekommt wie ein normales Video ein vollständiges Inhaltsverzeichnis.
+
+// Eine Box der MP4-Datei: Art, Anfang (at), Anfang des Inhalts (body) und Ende
+const boxAt = (v, at, rest) => {
+  const size = v.getUint32(at), wide = size === 1;
+  const b = {
+    type: String.fromCharCode(...[4, 5, 6, 7].map(i => v.getUint8(at + i))),
+    at, body: at + (wide ? 16 : 8), end: at + (wide ? Number(v.getBigUint64(at + 8)) : size || rest)
+  };
+  if (b.end < b.body) throw Error('MP4');
+  return b;
+};
+const boxesIn = (v, at, end) => {
+  const list = [];
+  for (; at + 8 <= end; at = list.at(-1).end) list.push(boxAt(v, at, end - at));
+  return list;
+};
+const child = (v, box, ...path) =>
+  path.reduce((b, type) => b && boxesIn(v, b.body, b.end).find(c => c.type === type), box);
+const num = (v, at, wide) => wide ? Number(v.getBigUint64(at)) : v.getUint32(at);
+
+// Findet heraus, wo in der Datei welches Bild und welcher Ton liegt, ohne die Datei ganz zu laden
+async function readMovie(file) {
+  const load = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
+  const movie = { file };
+  let pos = 0, data = 0;
+  while (pos + 16 <= file.size) {
+    const v = await load(pos, pos + 16384);
+    let at = 0;
+    while (at + 16 <= v.byteLength) {
+      const b = boxAt(v, at, file.size - pos - at);
+      if (b.type === 'moov' || b.type === 'moof') {
+        const box = b.end <= v.byteLength ? new DataView(v.buffer, at, b.end - at) : await load(pos + at, pos + b.end);
+        (b.type === 'moov' ? readHead : readPiece)(movie, box, pos + at);
+      }
+      if (b.type === 'mdat' && pos + b.end <= file.size) data += b.end - b.body;
+      at = b.end;
+    }
+    pos += at;
+  }
+  movie.video = movie.tracks.find(t => t.kind === 'vide' && t.samples.length);
+  // Lieber gar nicht teilen, als unbemerkt etwas wegzulassen
+  const found = movie.tracks.reduce((n, t) => t.samples.reduce((n, s) => n + s.size, n), 0);
+  if (!movie.video || found < data * .99) throw Error('MP4');
+  return movie;
+}
+function readHead(movie, v) {
+  const root = { body: 8, end: v.byteLength }, mvhd = child(v, root, 'mvhd');
+  movie.head = v;
+  movie.scale = v.getUint32(mvhd.body + (v.getUint8(mvhd.body) ? 20 : 12));
+  movie.tracks = boxesIn(v, 8, v.byteLength).filter(b => b.type === 'trak').map(box => {
+    const tkhd = child(v, box, 'tkhd').body, mdhd = child(v, box, 'mdia', 'mdhd').body, hdlr = child(v, box, 'mdia', 'hdlr').body;
+    const t = {
+      box, samples: [], end: 0, shift: 0, def: { desc: 1, dur: 0, size: 0, flags: 0 },
+      id: v.getUint32(tkhd + (v.getUint8(tkhd) ? 20 : 12)),
+      scale: v.getUint32(mdhd + (v.getUint8(mdhd) ? 20 : 12)),
+      kind: String.fromCharCode(...[8, 9, 10, 11].map(i => v.getUint8(hdlr + i)))
+    };
+    // Schnittliste: um wie viele Sekunden die Spur gegenüber dem Video verschoben ist
+    const elst = child(v, box, 'edts', 'elst')?.body, wide = elst && v.getUint8(elst);
+    for (let i = 0, p = elst + 8; elst && i < v.getUint32(elst + 4); i++, p += wide ? 20 : 12) {
+      const time = wide ? Number(v.getBigInt64(p + 8)) : v.getInt32(p + 4);
+      if (time >= 0) { t.shift += time / t.scale; break; }
+      t.shift -= num(v, p, wide) / movie.scale;
+    }
+    return t;
+  });
+  const mvex = child(v, root, 'mvex');
+  for (const { type, body } of mvex ? boxesIn(v, mvex.body, mvex.end) : []) {
+    const [id, desc, dur, size, flags] = [4, 8, 12, 16, 20].map(i => type === 'trex' ? v.getUint32(body + i) : 0);
+    const t = movie.tracks.find(t => t.id === id);
+    if (t) t.def = { desc, dur, size, flags };
+  }
+}
+function readPiece(movie, v, start) {
+  let next = start; // hier beginnen Daten ohne eigene Ortsangabe
+  for (const traf of boxesIn(v, 8, v.byteLength).filter(b => b.type === 'traf')) {
+    let t, def, base;
+    for (const { type, body } of boxesIn(v, traf.body, traf.end)) {
+      const flags = v.getUint32(body) & 0xffffff;
+      let p = body + 4;
+      const read = () => v.getUint32((p += 4) - 4);
+      if (type === 'tfhd') {
+        const id = read();
+        t = movie.tracks.find(t => t.id === id);
+        def = { ...t.def };
+        base = flags & 1 ? Number(v.getBigUint64((p += 8) - 8)) : flags & 0x20000 ? start : next;
+        next = base;
+        if (flags & 2) def.desc = read();
+        if (flags & 8) def.dur = read();
+        if (flags & 16) def.size = read();
+        if (flags & 32) def.flags = read();
+      } else if (type === 'tfdt') t.end = num(v, p, v.getUint8(body));
+      else if (type === 'trun') {
+        const count = read();
+        let at = flags & 1 ? base + (read() | 0) : next;
+        const first = flags & 4 ? read() : def.flags;
+        for (let i = 0; i < count; i++) {
+          const dur = flags & 0x100 ? read() : def.dur, size = flags & 0x200 ? read() : def.size;
+          const kind = flags & 0x400 ? read() : i ? def.flags : first, cts = flags & 0x800 ? read() | 0 : 0;
+          if (at + size <= movie.file.size) t.samples.push({ at, size, dts: t.end, cts, dur, sync: !(kind & 0x10000), desc: def.desc });
+          t.end += dur;
+          at += size;
+        }
+        next = at;
+      }
+    }
+  }
+}
+// Zeitpunkt eines Bildes oder Tonstücks im Video, in Sekunden
+const when = (t, s) => (s.dts + s.cts) / t.scale - t.shift;
+
+// Schnittstellen für alles ab Bild `from`: ungefähr gleich große Teile von höchstens etwa `limit` Bytes
+function planCuts({ file, video: { samples } }, from, limit) {
+  const start = samples[from].at, rest = file.size - start, count = Math.ceil(rest / limit), cuts = [from];
+  for (let i = 1; i < count; i++) {
+    const cut = samples.findIndex((s, k) => k > cuts.at(-1) && s.sync && s.at >= start + rest * i / count);
+    if (cut > 0) cuts.push(cut);
+  }
+  return cuts;
+}
+
+const u32 = list => {
+  const v = new DataView(new ArrayBuffer(list.length * 4));
+  list.forEach((n, i) => v.setUint32(i * 4, n));
+  return new Uint8Array(v.buffer);
+};
+const makeBox = (type, ...parts) => {
+  const data = parts.map(p => p instanceof Uint8Array ? p : u32(p));
+  const out = new Uint8Array(data.reduce((n, d) => n + d.length, 8));
+  out.set(u32([out.length]));
+  out.set([...type].map(c => c.charCodeAt(0)), 4);
+  data.reduce((at, d) => (out.set(d, at), at + d.length), 8);
+  return out;
+};
+const listBox = (type, rows, version = 0) => makeBox(type, [version << 24, rows.length, ...rows.flat()]);
+// Gleiche Werte hintereinander zusammenfassen: [Anzahl, Wert]
+const runs = list => list.reduce((out, n) => {
+  if (out.length && out.at(-1)[1] === n) out.at(-1)[0]++; else out.push([1, n]);
+  return out;
+}, []);
+
+// Baut aus den Bildern `from` bis `to` samt Ton ein eigenständiges Video
+function makePart({ file, head, scale, tracks, video }, from, to, name) {
+  const begin = when(video, video.samples[from]), end = to ? when(video, video.samples[to]) : Infinity;
+  const cutOut = t => {
+    if (t === video) return t.samples.slice(from, to);
+    const a = t.samples.findIndex(s => when(t, s) + s.dur / t.scale > begin), b = t.samples.findIndex(s => when(t, s) >= end);
+    return a < 0 ? [] : t.samples.slice(Math.max(0, a - 2), b < 0 ? undefined : b); // zwei Tonstücke Vorlauf, sonst knackt der Anfang
+  };
+  const picks = tracks.map(t => ({ t, chunks: [], list: cutOut(t) })).filter(p => p.list.length);
+
+  // Was in der Datei zusammenhängt, bleibt zusammen
+  for (const { chunks, list } of picks) for (const s of list) {
+    let c = chunks.at(-1);
+    if (!c || c.at + c.size !== s.at || c.desc !== s.desc) chunks.push(c = { at: s.at, size: 0, count: 0, desc: s.desc });
+    c.size += s.size;
+    c.count++;
+  }
+  const ranges = [];
+  let size = 0;
+  for (const c of picks.flatMap(p => p.chunks).sort((a, b) => a.at - b.at)) {
+    c.to = size;
+    size += c.size;
+    if (ranges.at(-1)?.[1] === c.at) ranges.at(-1)[1] += c.size; else ranges.push([c.at, c.at + c.size]);
+  }
+
+  const copy = b => new Uint8Array(head.buffer, head.byteOffset + b.at, b.end - b.at).slice();
+  const change = (b, map) => makeBox(b.type, ...boxesIn(head, b.body, b.end).flatMap(c => map[c.type]?.(c) ?? copy(c)));
+  // Neue Dauer eintragen. Spätere Teile bekommen eine spätere Uhrzeit, damit die Reihenfolge in der Galerie stimmt.
+  const stamp = (b, duration) => {
+    const out = copy(b), v = new DataView(out.buffer), wide = out[8];
+    const put = (at, n) => wide ? v.setBigUint64(at, BigInt(n)) : v.setUint32(at, n);
+    for (const at of [12, wide ? 20 : 16]) if (num(v, at, wide)) put(at, num(v, at, wide) + Math.round(begin));
+    put((wide ? 32 : 24) + (b.type === 'tkhd' ? 4 : 0), duration);
+    return out;
+  };
+  for (const p of picks) {
+    const { t, list } = p;
+    p.steps = list.map((s, i) => i + 1 < list.length ? Math.max(0, list[i + 1].dts - s.dts) : s.dur);
+    p.until = Math.round(scale * (Math.min(end, list.reduce((m, s) => Math.max(m, when(t, s) + s.dur / t.scale), 0)) - begin));
+  }
+  const track = ({ t, list, chunks, steps, until }, base) => {
+    const first = when(t, list[0]) - begin, wait = Math.round(Math.max(0, first) * scale);
+    const edits = [[until - wait, list[0].cts + Math.round(Math.max(0, -first) * t.scale), 0x10000]];
+    if (wait) edits.unshift([wait, -1, 0x10000]);
+    return change(t.box, {
+      tkhd: b => [stamp(b, until), makeBox('edts', listBox('elst', edits))],
+      edts: () => [],
+      mdia: b => [change(b, {
+        mdhd: b => [stamp(b, steps.reduce((a, n) => a + n, 0))],
+        minf: b => [change(b, {
+          stbl: b => [makeBox('stbl',
+            copy(child(head, b, 'stsd')),
+            listBox('stts', runs(steps)),
+            ...(list.some(s => s.cts) ? [listBox('ctts', runs(list.map(s => s.cts)), +list.some(s => s.cts < 0))] : []),
+            ...(t === video ? [listBox('stss', list.flatMap((s, i) => s.sync ? [[i + 1]] : []))] : []),
+            listBox('stsc', chunks.flatMap((c, i) => i && c.count === chunks[i - 1].count && c.desc === chunks[i - 1].desc ? [] : [[i + 1, c.count, c.desc]])),
+            makeBox('stsz', [0, 0, list.length, ...list.map(s => s.size)]),
+            listBox('stco', chunks.map(c => [base + c.to])))]
+        })]
+      })]
+    });
+  };
+  const mvhd = child(head, { body: 8, end: head.byteLength }, 'mvhd');
+  const moov = base => makeBox('moov', stamp(mvhd, Math.max(...picks.map(p => p.until))), ...picks.map(p => track(p, base)));
+  const ftyp = makeBox('ftyp', [0x6d703432, 1, 0x69736f6d, 0x6d703431, 0x6d703432]); // mp42, isom, mp41, mp42
+  const base = ftyp.length + moov(0).length + 8;
+  return new File([ftyp, moov(base), u32([size + 8, 0x6d646174]), ...ranges.map(r => file.slice(...r))], name, { type: 'video/mp4' });
+}
+
 /* ---------- Sichern in der Galerie ---------- */
-let shot = null;
+let shot = null; // die Aufnahme im Speichern-Fenster
+const later = new Set(); // Aufnahmen, die erst beim nächsten Öffnen der App wieder angeboten werden
+const store = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage[key] = value; } catch {} };
+const recall = key => { try { return JSON.parse(localStorage[key]); } catch { return null; } };
 
-function openSheet(rec, blobs, fresh) {
-  const file = new File(blobs, rec.name, { type: rec.type }), url = URL.createObjectURL(file);
-  let share = false;
-  try { share = !!navigator.canShare?.({ files: [file] }); } catch {}
-  shot = { id: rec.id, file, url, share, saved: false, fails: 0 };
+// Größer darf ein Stück nicht sein: Beim Teilen braucht Safari dafür das Dreifache an Arbeitsspeicher,
+// und das muss auf jedes iPhone passen.
+let limit = recall('artGrenze') || 200e6;
+function shrink(size) {
+  limit = Math.max(25e6, Math.min(limit, size) / 2);
+  store('artGrenze', limit);
+}
+// Stürzt Safari bei einem großen Video trotzdem ab, bleibt diese Notiz stehen. Nach dem Neustart werden die Teile kleiner.
+let noteTimer;
+function note(size) {
+  clearTimeout(noteTimer);
+  store('artVersuch', size > 50e6 ? size : null);
+  if (size) noteTimer = setTimeout(note, 12000, 0);
+}
+let crashed = recall('artVersuch');
+if (crashed) shrink(crashed);
+note(0);
+addEventListener('pagehide', () => note(0));
 
-  const isVideo = rec.type.startsWith('video');
+const clock = s => {
+  const p = n => String(Math.floor(n) % 60).padStart(2, '0');
+  return (s >= 3600 ? `${Math.floor(s / 3600)}:${p(s / 60)}` : Math.floor(s / 60)) + ':' + p(s);
+};
+// Standbild, solange die Vorschau den Arbeitsspeicher freigibt
+function still(video) {
+  const c = document.createElement('canvas'), k = Math.min(1, 900 / Math.max(video.videoWidth, video.videoHeight));
+  c.width = video.videoWidth * k;
+  c.height = video.videoHeight * k;
+  try { c.getContext('2d').drawImage(video, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', .8); } catch { return ''; }
+}
+
+async function openSheet(rec, blobs, fresh) {
+  const whole = new File(blobs, rec.name, { type: rec.type }), isVideo = rec.type.startsWith('video');
+  const s = shot = {
+    id: rec.id, type: rec.type, whole, isVideo, pieces: blobs.length, share: false, saved: false, fails: 0,
+    from: 0, done: 0, over: false, // was beim Sichern in Teilen schon geschafft ist
+    still: fresh && isVideo && whole.size > 50e6 ? still(cam) : '',
+    intro: rec.full ? 'Der Speicher ist voll, deshalb wurde die Aufnahme beendet. ' : fresh ? '' :
+      crashed ? 'Das war für dein iPhone zu groß, deshalb sind die Teile jetzt kleiner. ' : 'Diese Aufnahme ist noch nicht gesichert. '
+  };
+  crashed = null;
+  try { s.share = !!navigator.canShare?.({ files: [whole] }); } catch {}
+  const before = recall('artTeil');
+  if (before?.id === s.id) Object.assign(s, before);
+  $('size').textContent = '';
+  $('dlg').showModal();
+  await showShot();
+  // Teilen-Menü gleich öffnen, außer es gibt vorher etwas zu lesen
+  if (fresh && s.share && !s.many && !s.risky && !rec.full && !document.hidden) shareShot(true);
+}
+
+// Zeigt, was als Nächstes gesichert wird: die Aufnahme oder einen Teil davon
+async function showShot(text) {
+  const s = shot;
+  if (s.over) return showDone();
+  setBusy(true);
+  const { whole, done, isVideo } = s;
+  s.file = whole;
+  // Lange Videos bekommen ein neues Inhaltsverzeichnis, zu große werden außerdem geteilt
+  if (!s.plain && s.share && s.type === 'video/mp4' && (whole.size > limit || s.pieces > 30)) {
+    $('info').textContent = 'Einen Moment, das Video wird vorbereitet …';
+    try {
+      s.movie ||= await readMovie(whole);
+      s.cuts ||= planCuts(s.movie, s.from, limit);
+      const name = done + s.cuts.length > 1 ? whole.name.replace('.mp4', `_Teil-${done + 1}.mp4`) : whole.name;
+      s.file = makePart(s.movie, s.cuts[0], s.cuts[1], name);
+    } catch {
+      s.plain = true;
+      s.cuts = null;
+    }
+  }
+  const { cuts } = s, count = cuts ? done + cuts.length : 1;
+  s.many = count > 1;
+  s.risky = s.share && !cuts && whole.size > limit;
+  release();
+  s.url = URL.createObjectURL(s.file);
+  note(s.file.size);
+
   const el = document.createElement(isVideo ? 'video' : 'img');
-  const hint = (fresh ? '' : 'Diese Aufnahme ist noch nicht gesichert. ') + (share
-    ? `Wähle im Menü „${isVideo ? 'Video' : 'Bild'} sichern“, dann liegt die Aufnahme in deiner Galerie.`
-    : 'Die Aufnahme wird als Download gespeichert.');
+  const mb = `${(s.file.size / 1e6).toFixed(1).replace('.', ',')} MB`;
+  let part = '';
+  if (s.many) {
+    const { video } = s.movie, { samples } = video, at = i => when(video, samples[i]) - when(video, samples[0]);
+    part = `${clock(at(cuts[0]))} bis ${clock(at(cuts[1] ?? samples.length - 1))} · `;
+  }
+  $('size').textContent = part + mb;
   // Auflösung aus der fertigen Datei lesen, nicht aus den Einstellungen
   el.onloadedmetadata = el.onload = () => {
     const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
-    $('size').textContent = `${w ? `${w} × ${h} · ` : ''}${(file.size / 1e6).toFixed(1).replace('.', ',')} MB`;
+    $('size').textContent = `${part}${w ? `${w} × ${h} · ` : ''}${mb}`;
   };
-  if (isVideo) { el.controls = el.playsInline = true; el.preload = 'metadata'; el.src = url + '#t=0.01'; }
-  else { el.alt = 'Aufgenommenes Foto'; el.src = url; }
-  $('size').textContent = '';
+  el.onerror = () => {
+    if (shot !== s || !el.isConnected) return;
+    if (cuts && !s.many) { // dann lieber die ursprüngliche Datei
+      s.plain = true;
+      s.cuts = null;
+      return showShot(text);
+    }
+    $('size').textContent = `${part}${mb} · keine Vorschau möglich`;
+    $('later').hidden = false;
+  };
+  if (isVideo) { el.controls = el.playsInline = true; el.preload = 'metadata'; el.src = s.url + '#t=0.01'; }
+  else { el.alt = 'Aufgenommenes Foto'; el.src = s.url; }
   $('preview').replaceChildren(el);
-  $('info').textContent = hint;
-  $('save').textContent = share ? 'In Galerie sichern' : 'Herunterladen';
-  setDiscard('Verwerfen');
-  $('dlg').showModal();
-  if (fresh && share && !document.hidden) shareShot(true); // Teilen-Menü gleich öffnen
+
+  $('info').textContent = text || s.intro + (
+    !s.share ? 'Die Aufnahme wird als Download gespeichert.' :
+    s.risky ? 'Sie ist sehr groß. Falls das Sichern scheitert, bleibt sie in der App.' :
+    s.many ? `Das Video ist lang, deshalb kommt es in ${count} Teilen in deine Galerie. Wähle im Menü jedes Mal „Video sichern“.` :
+    `Wähle im Menü „${isVideo ? 'Video' : 'Bild'} sichern“, dann liegt die Aufnahme in deiner Galerie.`);
+  $('save').textContent = !s.share ? 'Herunterladen' : s.many ? `Teil ${done + 1} von ${count} sichern` : 'In Galerie sichern';
+  setDiscard(done ? 'Rest verwerfen' : 'Verwerfen');
+  $('later').hidden = !(s.many || s.risky || s.fails);
+  setBusy(false);
 }
+// Alle Teile sind gesichert: erst löschen, wenn in der Galerie wirklich alles da ist
+function showDone() {
+  release();
+  note(0);
+  const check = document.createElement('div');
+  check.className = 'check';
+  check.textContent = '✓';
+  $('preview').replaceChildren(check);
+  $('size').textContent = `Alle ${shot.done} Teile sind gesichert`;
+  $('info').textContent = 'Schau kurz in deiner Galerie nach, ob alles da ist. Mit „Fertig“ wird das Video hier in der App gelöscht.';
+  $('save').textContent = 'Fertig';
+  setDiscard('Nochmal sichern');
+  $('later').hidden = true;
+  setBusy(false);
+}
+function setBusy(v) { $('save').disabled = $('discard').disabled = $('later').disabled = v; }
 function setDiscard(text, sure = false) {
   $('discard').textContent = text;
   $('discard').classList.toggle('sure', sure);
 }
-function closeSheet() {
-  const { url, id } = shot;
+function release() {
+  if (shot.url) setTimeout(URL.revokeObjectURL, 60000, shot.url); // ein Download braucht die Adresse noch kurz
+  shot.url = null;
+}
+function closeSheet(keepIt) {
+  const { id } = shot;
+  release();
+  note(0);
   shot = null;
-  forget(id).then(() => setTimeout(recover, 300));
+  if (keepIt) later.add(id);
+  else forget(id).then(() => {
+    if (recall('artTeil')?.id === id) store('artTeil');
+    setTimeout(recover, 300);
+  });
   $('preview').replaceChildren();
   $('dlg').close();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
+// Als Download immer die ganze Aufnahme: Dabei spielt die Größe keine Rolle
 function download() {
-  const a = document.createElement('a');
-  a.href = shot.url;
-  a.download = shot.file.name;
+  const s = shot, a = document.createElement('a');
+  release();
+  a.href = s.url = URL.createObjectURL(s.whole);
+  a.download = s.whole.name;
   document.body.append(a);
   a.click();
   a.remove();
-  shot.saved = true;
-  shot.share = false;
+  s.saved = !installed; // in Apps vom Home-Bildschirm klappen Downloads nicht immer
   $('save').textContent = 'Herunterladen';
-  $('info').textContent = 'Der Download wurde gestartet. Du findest die Datei in deinen Downloads.';
-  setDiscard('Schließen');
+  $('info').textContent = installed
+    ? 'Schau in der App „Dateien“ nach, ob die Aufnahme angekommen ist, bevor du sie hier verwirfst.'
+    : 'Der Download wurde gestartet. Du findest die Datei in deinen Downloads.';
+  setDiscard(installed ? 'Verwerfen' : 'Schließen');
 }
 
 async function shareShot(auto) {
-  $('save').disabled = $('discard').disabled = true;
-  try {
-    await navigator.share({ files: [shot.file] }); // nur Dateien, damit „Bild/Video sichern“ erscheint
-    closeSheet();
-    toast('Fertig');
-  } catch (e) {
-    // Abgebrochen oder automatisch nicht erlaubt: Die Aufnahme bleibt hier offen
-    if (e.name !== 'AbortError' && !auto) {
-      if (++shot.fails < 2) $('info').textContent = 'Das hat nicht geklappt. Tippe bitte noch einmal auf „In Galerie sichern“.';
-      else {
-        shot.share = false;
-        $('save').textContent = 'Herunterladen';
-        $('info').textContent = 'Das Teilen-Menü funktioniert gerade nicht. Du kannst die Aufnahme stattdessen herunterladen.';
-      }
-    }
+  const s = shot, el = $('preview').firstChild, text = $('info').textContent, big = s.isVideo && s.file.size > 50e6;
+  setBusy(true);
+  if (big) {
+    // Die Vorschau gibt ihren Arbeitsspeicher frei, Safari braucht ihn jetzt zum Teilen
+    el.poster = (el.readyState > 1 && still(el)) || s.still;
+    el.removeAttribute('src');
+    el.load();
+    $('info').textContent = 'Einen Moment, gleich öffnet sich das Menü …';
   }
-  $('save').disabled = $('discard').disabled = false;
+  note(s.file.size);
+  let error = null;
+  try { await navigator.share({ files: [s.file] }); } catch (e) { error = e; } // nur Dateien, damit „Bild/Video sichern“ erscheint
+  note(0);
+  if (!error) return partSaved();
+
+  // Safari meldet „Abort due to error while reading files“, wenn der Arbeitsspeicher nicht reicht
+  const tooBig = s.isVideo && error.name === 'AbortError' && /error/i.test(error.message);
+  if (tooBig && !s.plain) {
+    shrink(s.file.size);
+    s.cuts = null;
+    s.fails++;
+    return showShot('Das war für dein iPhone noch zu groß, deshalb sind die Teile jetzt kleiner. Tippe bitte noch einmal.');
+  }
+  // Abgebrochen oder automatisch nicht erlaubt: Die Aufnahme bleibt hier offen
+  if (big) {
+    el.removeAttribute('poster');
+    el.src = s.url + '#t=0.01';
+    $('info').textContent = text;
+  }
+  if ((error.name !== 'AbortError' || tooBig) && !auto) {
+    if (++s.fails < 2) $('info').textContent = `Das hat nicht geklappt. Tippe bitte noch einmal auf „${$('save').textContent}“.`;
+    else {
+      s.share = false;
+      $('save').textContent = 'Herunterladen';
+      $('info').textContent = 'Das Teilen-Menü funktioniert gerade nicht. Du kannst die Aufnahme stattdessen herunterladen.';
+    }
+    $('later').hidden = false;
+  }
+  setBusy(false);
 }
-$('save').onclick = () => shot.share ? shareShot(false) : download();
+// Gesichert: fertig oder weiter mit dem nächsten Teil
+function partSaved() {
+  const s = shot;
+  if (!s.many) {
+    closeSheet();
+    return toast('Fertig');
+  }
+  s.done++;
+  s.cuts.shift();
+  s.from = s.cuts[0];
+  s.over = !s.cuts.length;
+  s.intro = '';
+  store('artTeil', JSON.stringify({ id: s.id, from: s.from, done: s.done, over: s.over }));
+  showShot(`Teil ${s.done} ist gesichert. Jetzt kommt Teil ${s.done + 1}.`);
+}
+$('save').onclick = () => shot.over ? closeSheet() : shot.share ? shareShot(false) : download();
 $('discard').onclick = () => {
+  if (shot.over) {
+    Object.assign(shot, { from: 0, done: 0, over: false, cuts: null });
+    store('artTeil');
+    return showShot();
+  }
   // Nichts mit einem versehentlichen Tippen verlieren
   if (!shot.saved && !$('discard').classList.contains('sure')) return setDiscard('Wirklich verwerfen?', true);
   closeSheet();
+};
+$('later').onclick = () => {
+  closeSheet(true);
+  toast('Die Aufnahme bleibt in der App. Beim nächsten Öffnen fragt sie wieder.');
 };
 $('dlg').addEventListener('cancel', e => e.preventDefault());
 
@@ -924,7 +1315,10 @@ async function keepAwake() {
 }
 document.addEventListener('pointerup', keepAwake);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return stopRecording(); // iOS stoppt die Kamera im Hintergrund: Aufnahme retten
+  if (document.hidden) {
+    note(0); // ab hier wäre ein Ende der App normal
+    return stopRecording(); // iOS stoppt die Kamera im Hintergrund: Aufnahme retten
+  }
   keepAwake();
   cam.play().catch(() => {});
   setTimeout(() => {
